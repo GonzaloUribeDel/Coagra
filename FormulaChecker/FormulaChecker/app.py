@@ -682,12 +682,12 @@ hoy = date.today()
 col_f1, col_f2 = st.columns(2)
 with col_f1:
     fecha_desde = st.date_input(
-        "Fecha inicio SAP",
+        "Desde",
         value=hoy,
     )
 with col_f2:
     fecha_hasta = st.date_input(
-        "Fecha fin SAP",
+        "Hasta",
         value=hoy,
     )
 
