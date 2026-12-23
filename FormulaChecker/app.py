@@ -837,14 +837,7 @@ def renderizar_tabla_pantalla_html(df_comp: pd.DataFrame) -> str | None:
         z-index: 12 !important;
         background-color: #F8FAFC !important;
       }
-      table.mat-tbl thead tr:nth-child(4) th.mat-left:nth-child(1) {
-        left: 0;
-        z-index: 9;
-      }
-      table.mat-tbl thead tr:nth-child(4) th.mat-left:nth-child(2) {
-        left: 96px;
-        z-index: 9;
-      }
+
     </style>
     """
 
@@ -933,7 +926,46 @@ def renderizar_tabla_pantalla_html(df_comp: pd.DataFrame) -> str | None:
             )
         body_rows.append(f"<tr>{''.join(tds)}</tr>")
 
-    return f'{css}<div class="mat-wrap"><table class="mat-tbl">{thead_html}<tbody>{"".join(body_rows)}</tbody></table></div>'
+    uid = "tbl_" + str(abs(hash(thead_html)) % 10000000)
+    js_sync = f"""
+    <script>
+    (function() {{
+      const wrap = document.getElementById("{uid}");
+      if (!wrap) return;
+      const tbl = wrap.querySelector("table.mat-tbl");
+      if (!tbl) return;
+      const rows = Array.from(tbl.querySelectorAll("thead tr"));
+      function applyStickyOffsets() {{
+        let cumTop = 0;
+        rows.forEach((tr) => {{
+          const h = Math.round(tr.getBoundingClientRect().height) || 34;
+          tr.querySelectorAll("th").forEach((th) => {{
+            th.style.top = cumTop + "px";
+          }});
+          cumTop += h;
+        }});
+        const r4 = rows[3];
+        if (r4) {{
+          const ths = r4.querySelectorAll("th.mat-left");
+          if (ths.length >= 2) {{
+            const w0 = Math.round(ths[0].getBoundingClientRect().width) || 96;
+            ths[0].style.left = "0px";
+            ths[1].style.left = w0 + "px";
+            tbl.querySelectorAll("tbody tr").forEach((tr) => {{
+              const td0 = tr.querySelector("td.mat-sku");
+              const td1 = tr.querySelector("td.mat-ing");
+              if (td0) td0.style.left = "0px";
+              if (td1) td1.style.left = w0 + "px";
+            }});
+          }}
+        }}
+      }}
+      applyStickyOffsets();
+      window.addEventListener("resize", applyStickyOffsets);
+    }})();
+    </script>
+    """
+    return f'{css}<div id="{uid}" class="mat-wrap"><table class="mat-tbl">{thead_html}<tbody>{"".join(body_rows)}</tbody></table></div>{js_sync}
 
 
 def exportar_excel(df_comp: pd.DataFrame) -> bytes:
