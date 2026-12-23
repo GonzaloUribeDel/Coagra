@@ -749,14 +749,21 @@ def renderizar_tabla_pantalla_html(df_comp: pd.DataFrame) -> str | None:
       table.mat-tbl .blk-end {
         border-right: 2.5px solid #000000 !important;
       }
+      table.mat-tbl thead {
+        position: sticky;
+        top: 0;
+        z-index: 5;
+        background-color: #FFFFFF;
+      }
       table.mat-tbl thead th {
         position: sticky;
-        z-index: 2;
+        z-index: 5;
+        background-clip: padding-box;
       }
       table.mat-tbl thead tr:nth-child(1) th { top: 0; }
-      table.mat-tbl thead tr:nth-child(2) th { top: 31px; }
-      table.mat-tbl thead tr:nth-child(3) th { top: 75px; }
-      table.mat-tbl thead tr:nth-child(4) th { top: 106px; }
+      table.mat-tbl thead tr:nth-child(2) th { top: 32px; }
+      table.mat-tbl thead tr:nth-child(3) th { top: 76px; }
+      table.mat-tbl thead tr:nth-child(4) th { top: 108px; }
 
       /* Fijar las dos primeras columnas (Planta y SKU/Ingrediente) al desplazar horizontalmente,
          enmarcadas en negro opaco para que no se trasluzcan las columnas que quedan detrás */
@@ -772,8 +779,8 @@ def renderizar_tabla_pantalla_html(df_comp: pd.DataFrame) -> str | None:
         min-width: 96px;
         max-width: 96px;
         border-left: 2.5px solid #000000 !important;
-        border-right: 2.5px solid #000000 !important;
-        box-shadow: -2.5px 0 0 #000000, 2.5px 0 0 #000000;
+        border-right: 1px solid #CBD5E1 !important;
+        box-shadow: none;
         z-index: 4;
       }
       table.mat-tbl th.mat-left:nth-child(2),
@@ -781,9 +788,9 @@ def renderizar_tabla_pantalla_html(df_comp: pd.DataFrame) -> str | None:
         left: 96px;
         min-width: 240px;
         max-width: 340px;
-        border-left: 2.5px solid #000000 !important;
-        border-right: 3px solid #000000 !important;
-        box-shadow: 3px 0 0 #000000, 6px 0 8px -4px rgba(0, 0, 0, 0.28);
+        border-left: 1px solid #CBD5E1 !important;
+        border-right: 2.5px solid #000000 !important;
+        box-shadow: 6px 0 8px -4px rgba(0, 0, 0, 0.22);
         z-index: 4;
       }
       table.mat-tbl td.mat-sku,
@@ -791,7 +798,7 @@ def renderizar_tabla_pantalla_html(df_comp: pd.DataFrame) -> str | None:
         background-color: #FFFFFF !important;
       }
       table.mat-tbl thead th.mat-left {
-        z-index: 6;
+        z-index: 8;
         background-color: #F8FAFC !important;
       }
       table.mat-tbl thead tr:nth-child(1) th.mat-left,
@@ -800,18 +807,36 @@ def renderizar_tabla_pantalla_html(df_comp: pd.DataFrame) -> str | None:
         left: 0;
         min-width: 336px;
         max-width: 336px;
+        border-top: 1px solid #CBD5E1 !important;
+        border-bottom: 1px solid #CBD5E1 !important;
         border-left: 2.5px solid #000000 !important;
-        border-right: 3px solid #000000 !important;
-        box-shadow: 3px 0 0 #000000, 6px 0 8px -4px rgba(0, 0, 0, 0.28);
+        border-right: 2.5px solid #000000 !important;
+        box-shadow: 6px 0 8px -4px rgba(0, 0, 0, 0.22);
+        z-index: 9;
+      }
+      table.mat-tbl thead tr:nth-child(4) th {
+        border-top: 2.5px solid #000000 !important;
+        border-bottom: 2.5px solid #000000 !important;
+      }
+      table.mat-tbl thead tr:nth-child(4) th.mat-left:nth-child(1) {
+        border-left: 2.5px solid #000000 !important;
+      }
+      table.mat-tbl thead tr:nth-child(4) th.mat-left:nth-child(1) {
+        left: 0;
+        z-index: 9;
+      }
+      table.mat-tbl thead tr:nth-child(4) th.mat-left:nth-child(2) {
+        left: 96px;
+        z-index: 9;
       }
     </style>
     """
 
-    # Cabeceras: etiquetas de fila apiladas en la primera columna (colspan=2 en la zona izquierda)
-    r_fm = ['<th class="mat-left" colspan="2">N° fórmula / Material</th>']
-    r_nom = ['<th class="mat-left" colspan="2">Detalle</th>']
+    # Cabeceras: etiquetas de fila apiladas en la zona izquierda (colspan=2) y SKU / Ingrediente en fila 4
+    r_fm = ['<th class="mat-left" colspan="2">N° fórmula / Material · Detalle</th>']
+    r_nom = ['<th class="mat-left" colspan="2">Nombre de material</th>']
     r_pl = ['<th class="mat-left" colspan="2">Planta</th>']
-    r_ver = ['<th class="mat-left mat-ver">Planta</th>', '<th class="mat-left mat-ver">SKU</th>']
+    r_ver = ['<th class="mat-left mat-ver">SKU</th>', '<th class="mat-left mat-ver">Ingrediente</th>']
 
     for idx_f, f in enumerate(formulas_ord):
         n_form = str(f.N_Formula or "-")
@@ -861,15 +886,9 @@ def renderizar_tabla_pantalla_html(df_comp: pd.DataFrame) -> str | None:
 
     body_rows: list[str] = []
     for s in skus.itertuples(index=False):
-        plantas_sku = sorted({
-            str(f.Planta or "")
-            for f in formulas_ord
-            if lookup.get((f.Planta, f.Codigo_SAP, s.SKU), (None, None)) != (None, None)
-        })
-        planta_txt = " / ".join(plantas_sku) if plantas_sku else ""
         tds = [
-            f'<td class="mat-sku">{planta_txt}</td>',
-            f'<td class="mat-ing" title="{s.Ingrediente}">{s.SKU} — {s.Ingrediente}</td>',
+            f'<td class="mat-sku">{s.SKU}</td>',
+            f'<td class="mat-ing" title="{s.Ingrediente}">{s.Ingrediente}</td>',
         ]
         for f in formulas_ord:
             origen = str(f.Origen_Formula or "AMBOS")
