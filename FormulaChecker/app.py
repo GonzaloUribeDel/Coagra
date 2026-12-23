@@ -760,10 +760,10 @@ def renderizar_tabla_pantalla_html(df_comp: pd.DataFrame) -> str | None:
         z-index: 5;
         background-clip: padding-box;
       }
-      table.mat-tbl thead tr:nth-child(1) th { top: 0; }
-      table.mat-tbl thead tr:nth-child(2) th { top: 32px; }
-      table.mat-tbl thead tr:nth-child(3) th { top: 76px; }
-      table.mat-tbl thead tr:nth-child(4) th { top: 108px; }
+      table.mat-tbl thead tr:nth-child(1) th { top: 0; height: 32px; }
+      table.mat-tbl thead tr:nth-child(2) th { top: 32px; height: 44px; }
+      table.mat-tbl thead tr:nth-child(3) th { top: 76px; height: 32px; }
+      table.mat-tbl thead tr:nth-child(4) th { top: 108px; height: 34px; }
 
       /* Fijar las dos primeras columnas (Planta y SKU/Ingrediente) al desplazar horizontalmente,
          enmarcadas en negro opaco para que no se trasluzcan las columnas que quedan detrás */
@@ -804,7 +804,9 @@ def renderizar_tabla_pantalla_html(df_comp: pd.DataFrame) -> str | None:
       table.mat-tbl thead tr:nth-child(1) th.mat-left,
       table.mat-tbl thead tr:nth-child(2) th.mat-left,
       table.mat-tbl thead tr:nth-child(3) th.mat-left {
-        left: 0;
+        position: sticky !important;
+        left: 0 !important;
+        width: 336px;
         min-width: 336px;
         max-width: 336px;
         border-top: 1px solid #CBD5E1 !important;
@@ -812,14 +814,32 @@ def renderizar_tabla_pantalla_html(df_comp: pd.DataFrame) -> str | None:
         border-left: 2.5px solid #000000 !important;
         border-right: 2.5px solid #000000 !important;
         box-shadow: 6px 0 8px -4px rgba(0, 0, 0, 0.22);
-        z-index: 9;
+        z-index: 12 !important;
+        background-color: #F8FAFC !important;
       }
+      table.mat-tbl thead tr:nth-child(1) th.mat-left { top: 0 !important; height: 32px; }
+      table.mat-tbl thead tr:nth-child(2) th.mat-left { top: 32px !important; height: 44px; }
+      table.mat-tbl thead tr:nth-child(3) th.mat-left { top: 76px !important; height: 32px; }
       table.mat-tbl thead tr:nth-child(4) th {
         border-top: 2.5px solid #000000 !important;
         border-bottom: 2.5px solid #000000 !important;
       }
       table.mat-tbl thead tr:nth-child(4) th.mat-left:nth-child(1) {
+        position: sticky !important;
+        left: 0 !important;
+        top: 108px !important;
+        height: 34px;
         border-left: 2.5px solid #000000 !important;
+        z-index: 12 !important;
+        background-color: #F8FAFC !important;
+      }
+      table.mat-tbl thead tr:nth-child(4) th.mat-left:nth-child(2) {
+        position: sticky !important;
+        left: 96px !important;
+        top: 108px !important;
+        height: 34px;
+        z-index: 12 !important;
+        background-color: #F8FAFC !important;
       }
       table.mat-tbl thead tr:nth-child(4) th.mat-left:nth-child(1) {
         left: 0;
