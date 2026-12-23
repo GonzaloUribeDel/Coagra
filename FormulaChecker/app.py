@@ -681,174 +681,15 @@ def renderizar_tabla_pantalla_html(df_comp: pd.DataFrame) -> str | None:
         for r in df_dif.itertuples(index=False)
     }
 
-    n_mat = len(formulas_ord)
-    total_cols = 2 + n_mat * 2
+    r_fm = ['<th class="hdr-left hdr-fm" colspan="2">N° fórmula / Material</th>']
+    r_nom = ['<th class="hdr-left hdr-nom" colspan="2">Nombre de material</th>']
+    r_pl = ['<th class="hdr-left hdr-pl" colspan="2">Planta</th>']
+    r_ver = [
+        '<th class="hdr-sku">SKU</th>',
+        '<th class="hdr-ing">Ingrediente</th>',
+    ]
 
-    css = """
-    <style>
-      .mat-wrap {
-        overflow-x: auto;
-        max-height: 72vh;
-        border: 1px solid #CBD5E1;
-        border-radius: 6px;
-        background: #FFFFFF;
-      }
-      table.mat-tbl {
-        border-collapse: separate;
-        border-spacing: 0;
-        width: max-content;
-        min-width: 100%;
-        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-        font-size: 12.5px;
-      }
-      table.mat-tbl th, table.mat-tbl td {
-        border-top: 1px solid #CBD5E1;
-        border-bottom: 1px solid #CBD5E1;
-        border-left: 1px solid #CBD5E1;
-        border-right: 1px solid #CBD5E1;
-        padding: 6px 8px;
-        vertical-align: middle;
-        white-space: normal;
-        word-break: break-word;
-      }
-      table.mat-tbl th.mat-left, table.mat-tbl td.mat-left {
-        text-align: left;
-        background: #F8FAFC;
-        color: #111827;
-        font-weight: 700;
-      }
-      table.mat-tbl th.mat-meta {
-        text-align: center;
-        min-width: 150px;
-        max-width: 230px;
-      }
-      table.mat-tbl th.mat-ver {
-        text-align: center;
-        font-weight: 800;
-        min-width: 86px;
-      }
-      table.mat-tbl td.mat-sku {
-        font-weight: 700;
-        text-align: center;
-        background: #FFFFFF;
-        color: #111827;
-      }
-      table.mat-tbl td.mat-ing {
-        text-align: left;
-        background: #FFFFFF;
-        color: #111827;
-        min-width: 220px;
-        max-width: 340px;
-      }
-      table.mat-tbl td.mat-val {
-        text-align: right;
-        font-variant-numeric: tabular-nums;
-      }
-      /* Línea negra vertical continua de arriba a abajo entre materiales */
-      table.mat-tbl .blk-start {
-        border-left: 2.5px solid #000000 !important;
-      }
-      table.mat-tbl .blk-end {
-        border-right: 2.5px solid #000000 !important;
-      }
-      table.mat-tbl thead th {
-        position: sticky;
-        z-index: 6;
-        background-clip: padding-box;
-        box-sizing: border-box;
-      }
-      table.mat-tbl thead tr:nth-child(1) th { top: 0px; height: 32px; }
-      table.mat-tbl thead tr:nth-child(2) th { top: 32px; height: 46px; }
-      table.mat-tbl thead tr:nth-child(3) th { top: 78px; height: 32px; }
-      table.mat-tbl thead tr:nth-child(4) th { top: 110px; height: 34px; }
-
-      /* Fijar las dos primeras columnas (Planta y SKU/Ingrediente) al desplazar horizontalmente,
-         enmarcadas en negro opaco para que no se trasluzcan las columnas que quedan detrás */
-      table.mat-tbl th.mat-left,
-      table.mat-tbl td.mat-sku,
-      table.mat-tbl td.mat-ing {
-        position: sticky;
-        background-clip: padding-box;
-      }
-      table.mat-tbl th.mat-left:nth-child(1),
-      table.mat-tbl td.mat-sku {
-        left: 0;
-        min-width: 96px;
-        max-width: 96px;
-        border-left: 2.5px solid #000000 !important;
-        border-right: 1px solid #CBD5E1 !important;
-        box-shadow: none;
-        z-index: 4;
-      }
-      table.mat-tbl th.mat-left:nth-child(2),
-      table.mat-tbl td.mat-ing {
-        left: 96px;
-        min-width: 240px;
-        max-width: 340px;
-        border-left: 1px solid #CBD5E1 !important;
-        border-right: 2.5px solid #000000 !important;
-        box-shadow: 6px 0 8px -4px rgba(0, 0, 0, 0.22);
-        z-index: 4;
-      }
-      table.mat-tbl td.mat-sku,
-      table.mat-tbl td.mat-ing {
-        background-color: #FFFFFF !important;
-      }
-      table.mat-tbl thead th.mat-left {
-        z-index: 8;
-        background-color: #F8FAFC !important;
-      }
-      table.mat-tbl thead tr:nth-child(1) th.mat-left,
-      table.mat-tbl thead tr:nth-child(2) th.mat-left,
-      table.mat-tbl thead tr:nth-child(3) th.mat-left {
-        position: sticky !important;
-        left: 0 !important;
-        width: 336px;
-        min-width: 336px;
-        max-width: 336px;
-        border-top: 1px solid #CBD5E1 !important;
-        border-bottom: 1px solid #CBD5E1 !important;
-        border-left: 2.5px solid #000000 !important;
-        border-right: 2.5px solid #000000 !important;
-        box-shadow: 6px 0 8px -4px rgba(0, 0, 0, 0.22);
-        z-index: 12 !important;
-        background-color: #F8FAFC !important;
-      }
-      table.mat-tbl thead tr:nth-child(1) th.mat-left { top: 0px !important; height: 32px; }
-      table.mat-tbl thead tr:nth-child(2) th.mat-left { top: 32px !important; height: 46px; }
-      table.mat-tbl thead tr:nth-child(3) th.mat-left { top: 78px !important; height: 32px; }
-      table.mat-tbl thead tr:nth-child(4) th {
-        border-top: 2.5px solid #000000 !important;
-        border-bottom: 2.5px solid #000000 !important;
-      }
-      table.mat-tbl thead tr:nth-child(4) th.mat-left:nth-child(1) {
-        position: sticky !important;
-        left: 0 !important;
-        top: 110px !important;
-        height: 34px;
-        border-left: 2.5px solid #000000 !important;
-        z-index: 12 !important;
-        background-color: #F8FAFC !important;
-      }
-      table.mat-tbl thead tr:nth-child(4) th.mat-left:nth-child(2) {
-        position: sticky !important;
-        left: 96px !important;
-        top: 110px !important;
-        height: 34px;
-        z-index: 12 !important;
-        background-color: #F8FAFC !important;
-      }
-
-    </style>
-    """
-
-    # Cabeceras: etiquetas de fila apiladas en la zona izquierda (colspan=2) y SKU / Ingrediente en fila 4
-    r_fm = ['<th class="mat-left" colspan="2">N° fórmula / Material · Detalle</th>']
-    r_nom = ['<th class="mat-left" colspan="2">Nombre de material</th>']
-    r_pl = ['<th class="mat-left" colspan="2">Planta</th>']
-    r_ver = ['<th class="mat-left mat-ver">SKU</th>', '<th class="mat-left mat-ver">Ingrediente</th>']
-
-    for idx_f, f in enumerate(formulas_ord):
+    for f in formulas_ord:
         n_form = str(f.N_Formula or "-")
         cod_sap = str(f.Codigo_SAP or "")
         combo_fm = _etiqueta_formula_material(n_form, cod_sap)
@@ -859,16 +700,15 @@ def renderizar_tabla_pantalla_html(df_comp: pd.DataFrame) -> str | None:
 
         hdr_bg = "#FFF9C4" if es_excl else "#FFFFFF"
         hdr_fg = "#5D4037" if es_excl else "#111827"
-        blk_cls = " blk-start blk-end"
 
         r_fm.append(
-            f'<th class="mat-meta{blk_cls}" colspan="2" style="background:{hdr_bg};color:{hdr_fg};font-weight:700;">{combo_fm}</th>'
+            f'<th class="mat-meta blk-start blk-end" colspan="2" style="background:{hdr_bg};color:{hdr_fg};font-weight:700;">{combo_fm}</th>'
         )
         r_nom.append(
-            f'<th class="mat-meta{blk_cls}" colspan="2" style="background:{hdr_bg};color:{hdr_fg};font-weight:500;height:46px;">{nombre_mat}</th>'
+            f'<th class="mat-meta blk-start blk-end" colspan="2" style="background:{hdr_bg};color:{hdr_fg};font-weight:500;">{nombre_mat}</th>'
         )
         r_pl.append(
-            f'<th class="mat-meta{blk_cls}" colspan="2" style="background:{hdr_bg};color:{hdr_fg};font-weight:700;">{planta}</th>'
+            f'<th class="mat-meta blk-start blk-end" colspan="2" style="background:{hdr_bg};color:{hdr_fg};font-weight:700;">{planta}</th>'
         )
 
         if es_excl:
@@ -887,10 +727,10 @@ def renderizar_tabla_pantalla_html(df_comp: pd.DataFrame) -> str | None:
 
     thead_html = (
         "<thead>"
-        f"<tr>{''.join(r_fm)}</tr>"
-        f"<tr>{''.join(r_nom)}</tr>"
-        f"<tr>{''.join(r_pl)}</tr>"
-        f"<tr>{''.join(r_ver)}</tr>"
+        f"<tr class=\"tr-fm\">{''.join(r_fm)}</tr>"
+        f"<tr class=\"tr-nom\">{''.join(r_nom)}</tr>"
+        f"<tr class=\"tr-pl\">{''.join(r_pl)}</tr>"
+        f"<tr class=\"tr-ver\">{''.join(r_ver)}</tr>"
         "</thead>"
     )
 
@@ -927,7 +767,8 @@ def renderizar_tabla_pantalla_html(df_comp: pd.DataFrame) -> str | None:
             )
         body_rows.append(f"<tr>{''.join(tds)}</tr>")
 
-    return f"""{css}<div class="mat-wrap"><table class="mat-tbl">{thead_html}<tbody>{"".join(body_rows)}</tbody></table></div>"""<div id="{uid}" class="mat-wrap"><table class="mat-tbl">{thead_html}<tbody>{"".join(body_rows)}</tbody></table></div>{js_sync}
+    return f"""<div class="mat-wrap"><table class="mat-tbl">{thead_html}<tbody>{"".join(body_rows)}</tbody></table></div>"""
+
 
 
 def exportar_excel(df_comp: pd.DataFrame) -> bytes:
@@ -1091,10 +932,23 @@ if archivo_prog and archivo_sap:
 <head>
 <meta charset="utf-8">
 <style>
-  html, body {{ margin: 0; padding: 0; background: #FFFFFF; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }}
+  :root {{
+    --w-sku: 96px;
+    --w-ing: 260px;
+    --h-fm: 34px;
+    --h-nom: 52px;
+    --h-pl: 34px;
+    --h-ver: 36px;
+  }}
+  html, body {{
+    margin: 0;
+    padding: 0;
+    background: #FFFFFF;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }}
   .mat-wrap {{
     overflow: auto;
-    height: 640px;
+    height: 635px;
     width: 100%;
     border: 1px solid #CBD5E1;
     border-radius: 6px;
@@ -1107,6 +961,7 @@ if archivo_prog and archivo_sap:
     width: max-content;
     min-width: 100%;
     font-size: 12.5px;
+    table-layout: fixed;
   }}
   table.mat-tbl th, table.mat-tbl td {{
     border-top: 1px solid #CBD5E1;
@@ -1116,82 +971,170 @@ if archivo_prog and archivo_sap:
     padding: 6px 8px;
     vertical-align: middle;
     box-sizing: border-box;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }}
-  table.mat-tbl thead tr:nth-child(1) th {{ position: sticky; top: 0px; z-index: 6; height: 34px; background-clip: padding-box; }}
-  table.mat-tbl thead tr:nth-child(2) th {{ position: sticky; top: 34px; z-index: 6; height: 48px; background-clip: padding-box; }}
-  table.mat-tbl thead tr:nth-child(3) th {{ position: sticky; top: 82px; z-index: 6; height: 34px; background-clip: padding-box; }}
-  table.mat-tbl thead tr:nth-child(4) th {{ position: sticky; top: 116px; z-index: 6; height: 34px; background-clip: padding-box; border-top: 2.5px solid #000000 !important; border-bottom: 2.5px solid #000000 !important; }}
 
-  table.mat-tbl th.mat-left {{ background: #F8FAFC !important; color: #111827 !important; font-weight: 700; text-align: left; }}
-  table.mat-tbl td.mat-sku {{ position: sticky; left: 0px; z-index: 4; min-width: 96px; max-width: 96px; width: 96px; background: #FFFFFF !important; color: #111827; font-weight: 700; text-align: center; border-left: 2.5px solid #000000 !important; }}
-  table.mat-tbl td.mat-ing {{ position: sticky; left: 96px; z-index: 4; min-width: 240px; max-width: 340px; width: 260px; background: #FFFFFF !important; color: #111827; text-align: left; border-right: 2.5px solid #000000 !important; box-shadow: 6px 0 8px -4px rgba(0, 0, 0, 0.22); }}
+  /* 4 filas de cabecera fijas verticalmente */
+  table.mat-tbl thead tr.tr-fm th {{
+    position: sticky;
+    top: 0px;
+    height: var(--h-fm);
+    z-index: 6;
+    background-clip: padding-box;
+  }}
+  table.mat-tbl thead tr.tr-nom th {{
+    position: sticky;
+    top: var(--h-fm);
+    height: var(--h-nom);
+    z-index: 6;
+    background-clip: padding-box;
+  }}
+  table.mat-tbl thead tr.tr-pl th {{
+    position: sticky;
+    top: calc(var(--h-fm) + var(--h-nom));
+    height: var(--h-pl);
+    z-index: 6;
+    background-clip: padding-box;
+  }}
+  table.mat-tbl thead tr.tr-ver th {{
+    position: sticky;
+    top: calc(var(--h-fm) + var(--h-nom) + var(--h-pl));
+    height: var(--h-ver);
+    z-index: 6;
+    background-clip: padding-box;
+    border-top: 2.5px solid #000000 !important;
+    border-bottom: 2.5px solid #000000 !important;
+  }}
 
-  table.mat-tbl thead tr:nth-child(1) th.mat-left,
-  table.mat-tbl thead tr:nth-child(2) th.mat-left,
-  table.mat-tbl thead tr:nth-child(3) th.mat-left {{
+  /* Cabecera izquierda (colspan=2) fija vertical y horizontalmente */
+  table.mat-tbl thead th.hdr-left {{
     position: sticky;
     left: 0px;
-    z-index: 10;
-    min-width: 356px;
-    max-width: 356px;
+    width: calc(var(--w-sku) + var(--w-ing));
+    min-width: calc(var(--w-sku) + var(--w-ing));
+    max-width: calc(var(--w-sku) + var(--w-ing));
+    background: #F8FAFC !important;
+    color: #111827 !important;
+    font-weight: 700;
+    text-align: left;
     border-left: 2.5px solid #000000 !important;
     border-right: 2.5px solid #000000 !important;
     box-shadow: 6px 0 8px -4px rgba(0, 0, 0, 0.22);
+    z-index: 12;
   }}
-  table.mat-tbl thead tr:nth-child(4) th.mat-left:nth-child(1) {{ position: sticky; left: 0px; z-index: 10; min-width: 96px; max-width: 96px; width: 96px; border-left: 2.5px solid #000000 !important; }}
-  table.mat-tbl thead tr:nth-child(4) th.mat-left:nth-child(2) {{ position: sticky; left: 96px; z-index: 10; min-width: 240px; max-width: 340px; width: 260px; border-right: 2.5px solid #000000 !important; box-shadow: 6px 0 8px -4px rgba(0, 0, 0, 0.22); }}
+  table.mat-tbl thead tr.tr-fm th.hdr-left {{ top: 0px; height: var(--h-fm); }}
+  table.mat-tbl thead tr.tr-nom th.hdr-left {{ top: var(--h-fm); height: var(--h-nom); }}
+  table.mat-tbl thead tr.tr-pl th.hdr-left {{ top: calc(var(--h-fm) + var(--h-nom)); height: var(--h-pl); }}
 
-  table.mat-tbl td.mat-val {{ text-align: right; font-variant-numeric: tabular-nums; min-width: 86px; }}
+  /* Fila 4 izquierda: SKU (col 1) e Ingrediente (col 2) fijas en top y left */
+  table.mat-tbl thead th.hdr-sku {{
+    position: sticky;
+    top: calc(var(--h-fm) + var(--h-nom) + var(--h-pl));
+    left: 0px;
+    width: var(--w-sku);
+    min-width: var(--w-sku);
+    max-width: var(--w-sku);
+    height: var(--h-ver);
+    background: #F8FAFC !important;
+    color: #111827 !important;
+    font-weight: 800;
+    text-align: center;
+    border-left: 2.5px solid #000000 !important;
+    z-index: 12;
+  }}
+  table.mat-tbl thead th.hdr-ing {{
+    position: sticky;
+    top: calc(var(--h-fm) + var(--h-nom) + var(--h-pl));
+    left: var(--w-sku);
+    width: var(--w-ing);
+    min-width: var(--w-ing);
+    max-width: var(--w-ing);
+    height: var(--h-ver);
+    background: #F8FAFC !important;
+    color: #111827 !important;
+    font-weight: 800;
+    text-align: left;
+    border-right: 2.5px solid #000000 !important;
+    box-shadow: 6px 0 8px -4px rgba(0, 0, 0, 0.22);
+    z-index: 12;
+  }}
+
+  /* Cuerpo: columnas 1 y 2 fijas horizontalmente */
+  table.mat-tbl tbody td.mat-sku {{
+    position: sticky;
+    left: 0px;
+    width: var(--w-sku);
+    min-width: var(--w-sku);
+    max-width: var(--w-sku);
+    background: #FFFFFF !important;
+    color: #111827;
+    font-weight: 700;
+    text-align: center;
+    border-left: 2.5px solid #000000 !important;
+    z-index: 4;
+  }}
+  table.mat-tbl tbody td.mat-ing {{
+    position: sticky;
+    left: var(--w-sku);
+    width: var(--w-ing);
+    min-width: var(--w-ing);
+    max-width: var(--w-ing);
+    background: #FFFFFF !important;
+    color: #111827;
+    text-align: left;
+    border-right: 2.5px solid #000000 !important;
+    box-shadow: 6px 0 8px -4px rgba(0, 0, 0, 0.22);
+    z-index: 4;
+  }}
+
+  table.mat-tbl th.mat-meta {{
+    width: 190px;
+    min-width: 190px;
+    text-align: center;
+    white-space: normal;
+    word-break: break-word;
+  }}
+  table.mat-tbl th.mat-ver, table.mat-tbl td.mat-val {{
+    width: 95px;
+    min-width: 95px;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+  }}
+  table.mat-tbl td.mat-val {{ text-align: right; }}
   table.mat-tbl .blk-start {{ border-left: 2.5px solid #000000 !important; }}
   table.mat-tbl .blk-end {{ border-right: 2.5px solid #000000 !important; }}
 </style>
 </head>
 <body>
-{html_pantalla.split("</style>", 1)[-1] if "</style>" in html_pantalla else html_pantalla}
+{html_pantalla}
 <script>
-(function() {
+(function() {{
   const wrap = document.querySelector('.mat-wrap');
   if (!wrap) return;
   const tbl = wrap.querySelector('table.mat-tbl');
   if (!tbl) return;
-  function syncSticky() {
-    const trs = Array.from(tbl.querySelectorAll('thead tr'));
-    let cumTop = 0;
-    trs.forEach((tr) => {
-      const h = Math.round(tr.getBoundingClientRect().height) || 34;
-      tr.querySelectorAll('th').forEach((th) => {
-        th.style.top = cumTop + 'px';
-      });
-      cumTop += h;
-    });
-    const r4 = trs[3];
-    if (r4) {
-      const ths = r4.querySelectorAll('th.mat-left');
-      if (ths.length >= 2) {
-        const w0 = Math.round(ths[0].getBoundingClientRect().width) || 96;
-        const w1 = Math.round(ths[1].getBoundingClientRect().width) || 260;
-        ths[0].style.left = '0px';
-        ths[1].style.left = w0 + 'px';
-        trs.slice(0, 3).forEach((tr) => {
-          const thL = tr.querySelector('th.mat-left');
-          if (thL) {
-            thL.style.width = (w0 + w1) + 'px';
-            thL.style.minWidth = (w0 + w1) + 'px';
-            thL.style.maxWidth = (w0 + w1) + 'px';
-          }
-        });
-        tbl.querySelectorAll('tbody tr').forEach((tr) => {
-          const td0 = tr.querySelector('td.mat-sku');
-          const td1 = tr.querySelector('td.mat-ing');
-          if (td0) td0.style.left = '0px';
-          if (td1) td1.style.left = w0 + 'px';
-        });
-      }
-    }
-  }
-  syncSticky();
-  window.addEventListener('resize', syncSticky);
-})();
+  function measureAndSync() {{
+    const rFm = tbl.querySelector('thead tr.tr-fm');
+    const rNom = tbl.querySelector('thead tr.tr-nom');
+    const rPl = tbl.querySelector('thead tr.tr-pl');
+    const rVer = tbl.querySelector('thead tr.tr-ver');
+    if (!rFm || !rNom || !rPl || !rVer) return;
+    const hFm = Math.max(34, Math.round(rFm.getBoundingClientRect().height));
+    const hNom = Math.max(48, Math.round(rNom.getBoundingClientRect().height));
+    const hPl = Math.max(34, Math.round(rPl.getBoundingClientRect().height));
+    const hVer = Math.max(36, Math.round(rVer.getBoundingClientRect().height));
+
+    const root = document.documentElement.style;
+    root.setProperty('--h-fm', hFm + 'px');
+    root.setProperty('--h-nom', hNom + 'px');
+    root.setProperty('--h-pl', hPl + 'px');
+    root.setProperty('--h-ver', hVer + 'px');
+  }}
+  window.addEventListener('load', measureAndSync);
+  window.addEventListener('resize', measureAndSync);
+  setTimeout(measureAndSync, 60);
+}})();
 </script>
 </body>
 </html>"""
