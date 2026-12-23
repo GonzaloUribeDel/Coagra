@@ -5,7 +5,7 @@ from io import BytesIO
 from typing import Any
 
 import openpyxl
-from openpyxl.styles import Font, PatternFill
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 import pandas as pd
 import streamlit as st
 
@@ -28,7 +28,6 @@ def _to_pct_100(val: Any) -> float:
     if val is None or (isinstance(val, float) and pd.isna(val)):
         return 0.0
     num = float(val)
-    # En las hojas Fórmulas ALISUR / SEGRA los porcentajes vienen en decimal (0.392 -> 39.2)
     return round(num * 100.0 if abs(num) <= 1.05 else num, 4)
 
 
@@ -60,23 +59,35 @@ def parsear_programa(file_bytes: bytes) -> tuple[pd.DataFrame, list[dict[str, An
         ws = wb[hoja]
         grid = _expand_merges(ws)
 
-        # Detectar última fila de ingredientes (antes de 'Suma' o filas sin SKU)
         sku_rows: list[tuple[int, str, str]] = []
         for r in range(10, ws.max_row + 1):
+            col_a_raw = str(grid.get((r, 1)) or "").strip()
+            col_a_low = col_a_raw.lower()
             ing = str(grid.get((r, 2)) or "").strip()
-            if ing.lower().startswith("suma") or ing.lower().startswith("costo "):
+            ing_low = ing.lower()
+            # Regla de corte: detenerse en la fila 'Suma' (priorizando columna A, con respaldo en B y 'costo ')
+            if (
+                col_a_low.startswith("suma")
+                or col_a_low == "total"
+                or ing_low.startswith("suma")
+                or ing_low.startswith("costo ")
+            ):
                 break
-            sku = _norm_cod(grid.get((r, 1)))
+            # Regla de seguridad: ignorar filas de total/suma/100% aunque tengan formato numérico
+            if "suma" in col_a_low or "suma" in ing_low:
+                continue
+            sku = _norm_cod(col_a_raw)
             if sku.isdigit():
                 sku_rows.append((r, sku, ing))
 
-        # Recorrer columnas desde D (col 4) buscando las que dicen 'Sugerida' en fila 8
         for col in range(4, ws.max_column + 1):
             version = str(grid.get((8, col)) or "").strip().lower()
             if version != "sugerida":
                 continue
 
             num_formula = str(grid.get((4, col)) or "").strip()
+            if num_formula.endswith(".0"):
+                num_formula = num_formula[:-2]
             cod_sap = _norm_cod(grid.get((5, col)))
             producto = str(grid.get((6, col)) or "").strip()
             if not cod_sap:
@@ -84,7 +95,11 @@ def parsear_programa(file_bytes: bytes) -> tuple[pd.DataFrame, list[dict[str, An
 
             suma_col = 0.0
             for r, sku, ing in sku_rows:
-                pct = _to_pct_100(grid.get((r, col)))
+                raw_val = grid.get((r, col))
+                pct = _to_pct_100(raw_val)
+                # Regla de seguridad: un ingrediente individual no puede ser una fila de suma del 100%
+                if abs(pct - 100.0) <= TOLERANCIA_PCT and "suma" in ing.lower():
+                    continue
                 suma_col += pct
                 if pct != 0.0:
                     registros.append(
@@ -111,15 +126,11 @@ def parsear_programa(file_bytes: bytes) -> tuple[pd.DataFrame, list[dict[str, An
 
     df_prog = pd.DataFrame(registros)
     if not df_prog.empty:
-        df_prog = (
-            df_prog.groupby(
-                ["Planta", "Codigo_SAP", "SKU"], as_index=False
-            ).agg(
-                N_Formula=("N_Formula", "first"),
-                Producto=("Producto", "first"),
-                Ingrediente=("Ingrediente", "first"),
-                Pct_Sugerida=("Pct_Sugerida", "sum"),
-            )
+        df_prog = df_prog.groupby(["Planta", "Codigo_SAP", "SKU"], as_index=False).agg(
+            N_Formula=("N_Formula", "first"),
+            Producto=("Producto", "first"),
+            Ingrediente=("Ingrediente", "first"),
+            Pct_Sugerida=("Pct_Sugerida", "sum"),
         )
         df_prog["Pct_Sugerida"] = df_prog["Pct_Sugerida"].round(2)
 
@@ -147,13 +158,9 @@ def parsear_sap(file_bytes: bytes, fecha_desde: date, fecha_hasta: date) -> pd.D
             columns=["Planta", "Codigo_SAP", "Producto_SAP", "SKU", "Pct_SAP"]
         )
 
-    # Tomar la última fecha de fórmula dentro del rango por Planta y Producto terminado
-    max_fechas = (
-        df_sap.groupby(["Planta", "Codigo_SAP"])["Fecha_dt"].transform("max")
-    )
+    max_fechas = df_sap.groupby(["Planta", "Codigo_SAP"])["Fecha_dt"].transform("max")
     df_sap = df_sap[df_sap["Fecha_dt"] == max_fechas].copy()
 
-    # Si hubiera más de un N° de fórmula en esa fecha, conservar el mayor
     if "Número de fórmula" in df_sap.columns:
         num_f = pd.to_numeric(df_sap["Número de fórmula"], errors="coerce")
         max_f = num_f.groupby([df_sap["Planta"], df_sap["Codigo_SAP"]]).transform("max")
@@ -169,17 +176,67 @@ def parsear_sap(file_bytes: bytes, fecha_desde: date, fecha_hasta: date) -> pd.D
 
 def comparar_formulas(df_prog: pd.DataFrame, df_sap: pd.DataFrame) -> pd.DataFrame:
     claves = ["Planta", "Codigo_SAP", "SKU"]
-    merged = pd.merge(df_prog, df_sap, on=claves, how="outer")
+    merged = pd.merge(df_prog, df_sap, on=claves, how="outer", indicator=True)
 
     merged["Planta"] = merged["Planta"].fillna("")
     merged["Codigo_SAP"] = merged["Codigo_SAP"].fillna("")
     merged["SKU"] = merged["SKU"].fillna("")
-    merged["Pct_SAP"] = merged["Pct_SAP"].fillna(0.0).round(2)
-    merged["Pct_Sugerida"] = merged["Pct_Sugerida"].fillna(0.0).round(2)
-    merged["Diferencia_pts"] = (merged["Pct_Sugerida"] - merged["Pct_SAP"]).round(2)
 
-    # Marcar fórmula completa como diferente si cualquier SKU difiere o falta en algún lado
-    sku_distinto = merged["Diferencia_pts"].abs() > TOLERANCIA_PCT
+    prog_pairs = (
+        set(zip(df_prog["Planta"], df_prog["Codigo_SAP"]))
+        if not df_prog.empty
+        else set()
+    )
+    sap_pairs = (
+        set(zip(df_sap["Planta"], df_sap["Codigo_SAP"]))
+        if not df_sap.empty
+        else set()
+    )
+
+    en_prog_vals: list[bool] = []
+    en_sap_vals: list[bool] = []
+    origen_vals: list[str] = []
+
+    for p, c in zip(merged["Planta"], merged["Codigo_SAP"]):
+        in_p = (p, c) in prog_pairs
+        in_s = (p, c) in sap_pairs
+        en_prog_vals.append(in_p)
+        en_sap_vals.append(in_s)
+        if in_p and in_s:
+            origen_vals.append("AMBOS")
+        elif in_s and not in_p:
+            origen_vals.append("SOLO_SAP")
+        elif in_p and not in_s:
+            origen_vals.append("SOLO_SUGERIDA")
+        else:
+            origen_vals.append("AMBOS")
+
+    merged["En_Programa"] = en_prog_vals
+    merged["En_SAP"] = en_sap_vals
+    merged["Origen_Formula"] = origen_vals
+
+    merged["Pct_SAP"] = merged.apply(
+        lambda r: round(float(r["Pct_SAP"]), 2) if (r["En_SAP"] and pd.notna(r["Pct_SAP"])) else None,
+        axis=1,
+    )
+    merged["Pct_Sugerida"] = merged.apply(
+        lambda r: round(float(r["Pct_Sugerida"]), 2) if (r["En_Programa"] and pd.notna(r["Pct_Sugerida"])) else None,
+        axis=1,
+    )
+
+    def _dif(r: pd.Series) -> float | None:
+        if r["Origen_Formula"] != "AMBOS":
+            return None
+        v_sug = 0.0 if pd.isna(r["Pct_Sugerida"]) else float(r["Pct_Sugerida"])
+        v_sap = 0.0 if pd.isna(r["Pct_SAP"]) else float(r["Pct_SAP"])
+        return round(v_sug - v_sap, 2)
+
+    merged["Diferencia_pts"] = merged.apply(_dif, axis=1)
+
+    sku_distinto = (
+        (merged["Origen_Formula"] != "AMBOS")
+        | (merged["Diferencia_pts"].fillna(0.0).abs() > TOLERANCIA_PCT)
+    )
     pares_distintos = set(
         zip(
             merged.loc[sku_distinto, "Planta"],
@@ -197,84 +254,411 @@ def comparar_formulas(df_prog: pd.DataFrame, df_sap: pd.DataFrame) -> pd.DataFra
     return merged
 
 
-def construir_formato_pantalla(df_comp: pd.DataFrame) -> pd.DataFrame:
-    """Formato ancho inspirado en el primer documento: fila 8 'SAP' - 'Sugerida'."""
+def _orden_formulas_alisur_segra_desc(formulas_df: pd.DataFrame) -> list[tuple[Any, ...]]:
+    """
+    Ordena:
+      1. Fórmulas presentes en AMBOS: primero ALISUR y luego SEGRA, derecha a izquierda.
+      2. Al final a la derecha, casos exclusivos de un solo Excel:
+         - Primero SOLO_SAP (ALISUR -> SEGRA, derecha a izquierda)
+         - Luego SOLO_SUGERIDA (ALISUR -> SEGRA, derecha a izquierda)
+    """
+    def _sort_planta_desc(df_sub: pd.DataFrame) -> pd.DataFrame:
+        alisur = df_sub[df_sub["Planta"] == "ALISUR"].sort_values(
+            ["Codigo_SAP", "N_Formula"], ascending=[False, False]
+        )
+        segra = df_sub[df_sub["Planta"] == "SEGRA"].sort_values(
+            ["Codigo_SAP", "N_Formula"], ascending=[False, False]
+        )
+        otras = df_sub[~df_sub["Planta"].isin(["ALISUR", "SEGRA"])].sort_values(
+            ["Planta", "Codigo_SAP", "N_Formula"], ascending=[True, False, False]
+        )
+        return pd.concat([alisur, segra, otras], ignore_index=True)
+
+    origen_col = "Origen_Formula" if "Origen_Formula" in formulas_df.columns else None
+    if origen_col is None:
+        return list(_sort_planta_desc(formulas_df).itertuples(index=False))
+
+    ambos = _sort_planta_desc(formulas_df[formulas_df[origen_col] == "AMBOS"])
+    solo_sap = _sort_planta_desc(formulas_df[formulas_df[origen_col] == "SOLO_SAP"])
+    solo_sug = _sort_planta_desc(formulas_df[formulas_df[origen_col] == "SOLO_SUGERIDA"])
+    resto = _sort_planta_desc(
+        formulas_df[~formulas_df[origen_col].isin(["AMBOS", "SOLO_SAP", "SOLO_SUGERIDA"])]
+    )
+
+    ordenado = pd.concat([ambos, solo_sap, solo_sug, resto], ignore_index=True)
+    return list(ordenado.itertuples(index=False))
+
+
+def _etiqueta_formula_material(n_form: str, cod_sap: str) -> str:
+    if n_form and n_form != "-" and cod_sap:
+        return f"{n_form} · {cod_sap}"
+    return cod_sap or n_form or "-"
+
+
+def _construir_matriz_df(
+    base: pd.DataFrame,
+    ordenar_por_diferencia: bool = False,
+    incluir_fila_grupo_dif: bool = False,
+) -> tuple[pd.DataFrame, set[int], dict[int, str], dict[int, bool]]:
+    """
+    Devuelve (df_matriz_sin_encabezado_extra, inicio_bloque_cols, origen_por_col, dif_por_col).
+    """
+    if base.empty:
+        return pd.DataFrame(), set(), {}, {}
+
+    cols_req = ["Planta", "Codigo_SAP", "N_Formula", "Producto", "Producto_SAP", "Origen_Formula"]
+    if "Formula_Diferente" in base.columns:
+        cols_req.append("Formula_Diferente")
+
+    formulas = base[cols_req].drop_duplicates(subset=["Planta", "Codigo_SAP"]).copy()
+
+    if ordenar_por_diferencia and "Formula_Diferente" in formulas.columns:
+        con_dif = formulas[formulas["Formula_Diferente"] == True]
+        sin_dif = formulas[formulas["Formula_Diferente"] != True]
+        formulas_ord = _orden_formulas_alisur_segra_desc(con_dif) + _orden_formulas_alisur_segra_desc(sin_dif)
+    else:
+        formulas_ord = _orden_formulas_alisur_segra_desc(formulas)
+
+    skus = base[["SKU", "Ingrediente"]].drop_duplicates(subset=["SKU"]).sort_values("SKU")
+    lookup = {
+        (r.Planta, r.Codigo_SAP, r.SKU): (r.Pct_SAP, r.Pct_Sugerida)
+        for r in base.itertuples(index=False)
+    }
+
+    hdr_grupo = ["", ""]
+    hdr_formula_mat = ["", ""]
+    hdr_nombre = ["", ""]
+    hdr_planta = ["", ""]
+    hdr_version = ["SKU", "Ingrediente"]
+
+    keys_orden: list[tuple[str, str, str, bool]] = []
+    inicio_bloque_cols: set[int] = {2}
+    origen_por_col: dict[int, str] = {}
+    dif_por_col: dict[int, bool] = {}
+
+    for f in formulas_ord:
+        n_form = str(f.N_Formula or "-")
+        cod_sap = str(f.Codigo_SAP or "")
+        combo_fm = _etiqueta_formula_material(n_form, cod_sap)
+        nombre_mat = str(f.Producto or f.Producto_SAP or "")
+        planta = str(f.Planta or "")
+        origen = str(getattr(f, "Origen_Formula", "AMBOS") or "AMBOS")
+        es_dif = bool(getattr(f, "Formula_Diferente", True))
+        etiqueta_grupo = "Con diferencia" if es_dif else "Sin diferencia"
+
+        col_idx_sap = len(hdr_version)
+        col_idx_sug = col_idx_sap + 1
+        inicio_bloque_cols.add(col_idx_sap)
+        origen_por_col[col_idx_sap] = origen
+        origen_por_col[col_idx_sug] = origen
+        dif_por_col[col_idx_sap] = es_dif
+        dif_por_col[col_idx_sug] = es_dif
+
+        hdr_grupo.extend([etiqueta_grupo, etiqueta_grupo])
+        hdr_formula_mat.extend([combo_fm, combo_fm])
+        hdr_nombre.extend([nombre_mat, nombre_mat])
+        hdr_planta.extend([planta, planta])
+        hdr_version.extend(["Registro SAP", "Sugerida"])
+        keys_orden.append((f.Planta, f.Codigo_SAP, origen, es_dif))
+
+    rows_out: list[list[Any]] = []
+    if incluir_fila_grupo_dif:
+        rows_out.append(hdr_grupo)
+    rows_out.extend([hdr_formula_mat, hdr_nombre, hdr_planta, hdr_version])
+
+    for s in skus.itertuples(index=False):
+        row: list[Any] = [s.SKU, s.Ingrediente]
+        for planta, cod_sap, origen, _ in keys_orden:
+            pct_sap, pct_sug = lookup.get((planta, cod_sap, s.SKU), (None, None))
+            if origen == "SOLO_SAP":
+                val_sap = 0.0 if pct_sap is None or pd.isna(pct_sap) else pct_sap
+                val_sug = ""
+            elif origen == "SOLO_SUGERIDA":
+                val_sap = ""
+                val_sug = 0.0 if pct_sug is None or pd.isna(pct_sug) else pct_sug
+            else:
+                val_sap = 0.0 if pct_sap is None or pd.isna(pct_sap) else pct_sap
+                val_sug = 0.0 if pct_sug is None or pd.isna(pct_sug) else pct_sug
+            row.extend([val_sap, val_sug])
+        rows_out.append(row)
+
+    return pd.DataFrame(rows_out), inicio_bloque_cols, origen_por_col, dif_por_col
+
+
+def construir_formato_pantalla(df_comp: pd.DataFrame):
+    """
+    Cabecera de 4 niveles (MultiIndex) con Número de fórmula y Material combinados.
+    - Sin match:
+      * SOLO_SAP: Registro SAP en blanco (#FFFFFF), Sugerida vacía (blanco/neutro), cabecera en amarillo claro sutil.
+      * SOLO_SUGERIDA: Sugerida en verde claro sutil (#E8F5E9), Registro SAP vacía, cabecera en amarillo claro sutil.
+    """
     df_dif = df_comp[df_comp["Formula_Diferente"]].copy()
     if df_dif.empty:
-        return pd.DataFrame()
+        return None
 
     formulas = (
-        df_dif[["Planta", "Codigo_SAP", "N_Formula", "Producto", "Producto_SAP"]]
+        df_dif[
+            ["Planta", "Codigo_SAP", "N_Formula", "Producto", "Producto_SAP", "Origen_Formula"]
+        ]
         .drop_duplicates(subset=["Planta", "Codigo_SAP"])
-        .sort_values(["Planta", "Codigo_SAP"])
     )
-
-    skus = (
-        df_dif[["SKU", "Ingrediente"]]
-        .drop_duplicates(subset=["SKU"])
-        .sort_values("SKU")
-    )
-
+    formulas_ord = _orden_formulas_alisur_segra_desc(formulas)
+    skus = df_dif[["SKU", "Ingrediente"]].drop_duplicates(subset=["SKU"]).sort_values("SKU")
     lookup = {
         (r.Planta, r.Codigo_SAP, r.SKU): (r.Pct_SAP, r.Pct_Sugerida)
         for r in df_dif.itertuples(index=False)
     }
 
-    # MultiIndex de columnas similar a la estructura del programa
-    cols: list[tuple[str, str, str, str]] = [
-        ("", "", "SKU", ""),
-        ("", "", "Ingrediente", ""),
+    tuples_cols: list[tuple[str, str, str, str]] = [
+        ("", "", "", "SKU"),
+        ("", "", "", "Ingrediente"),
     ]
-    keys_orden: list[tuple[str, str]] = []
-    for f in formulas.itertuples(index=False):
-        label = f"{f.Planta} | {f.Codigo_SAP} | F:{f.N_Formula or '-'}"
-        prod = f.Producto or f.Producto_SAP or ""
-        cols.append((label, prod, "SAP", "SAP"))
-        cols.append((label, prod, "Sugerida", "Sugerida"))
-        keys_orden.append((f.Planta, f.Codigo_SAP))
+    keys_orden: list[tuple[str, str, str]] = []
+    inicio_bloque_cols: set[int] = {2}
+    origen_por_col: dict[int, str] = {}
+
+    for f in formulas_ord:
+        n_form = str(f.N_Formula or "-")
+        cod_sap = str(f.Codigo_SAP or "")
+        combo_fm = _etiqueta_formula_material(n_form, cod_sap)
+        nombre_mat = str(f.Producto or f.Producto_SAP or "")
+        planta = str(f.Planta or "")
+        origen = str(f.Origen_Formula or "AMBOS")
+
+        col_idx_sap = len(tuples_cols)
+        col_idx_sug = col_idx_sap + 1
+        inicio_bloque_cols.add(col_idx_sap)
+        origen_por_col[col_idx_sap] = origen
+        origen_por_col[col_idx_sug] = origen
+
+        tuples_cols.append((combo_fm, nombre_mat, planta, "Registro SAP"))
+        tuples_cols.append((combo_fm, nombre_mat, planta, "Sugerida"))
+        keys_orden.append((f.Planta, f.Codigo_SAP, origen))
 
     rows_out: list[list[Any]] = []
     for s in skus.itertuples(index=False):
         row: list[Any] = [s.SKU, s.Ingrediente]
-        for planta, cod_sap in keys_orden:
-            pct_sap, pct_sug = lookup.get((planta, cod_sap, s.SKU), (0.0, 0.0))
-            row.extend([pct_sap, pct_sug])
+        for planta, cod_sap, origen in keys_orden:
+            pct_sap, pct_sug = lookup.get((planta, cod_sap, s.SKU), (None, None))
+            if origen == "SOLO_SAP":
+                val_sap = 0.0 if pct_sap is None or pd.isna(pct_sap) else pct_sap
+                val_sug = ""
+            elif origen == "SOLO_SUGERIDA":
+                val_sap = ""
+                val_sug = 0.0 if pct_sug is None or pd.isna(pct_sug) else pct_sug
+            else:
+                val_sap = 0.0 if pct_sap is None or pd.isna(pct_sap) else pct_sap
+                val_sug = 0.0 if pct_sug is None or pd.isna(pct_sug) else pct_sug
+            row.extend([val_sap, val_sug])
         rows_out.append(row)
 
     multi_cols = pd.MultiIndex.from_tuples(
-        [(c[0], c[1], c[2]) for c in cols],
-        names=["Formula", "Producto", "Version"],
+        tuples_cols,
+        names=["N° fórmula / Material", "Nombre de material", "Planta", "Versión"],
     )
-    return pd.DataFrame(rows_out, columns=multi_cols)
+    df_out = pd.DataFrame(rows_out, columns=multi_cols)
+
+    def _estilo_cuerpo_col(col_series: pd.Series) -> list[str]:
+        col_idx = list(df_out.columns).index(col_series.name)
+        ver = col_series.name[3]
+        origen = origen_por_col.get(col_idx, "AMBOS")
+        borde_izq = "border-left: 3px solid #000000;" if col_idx in inicio_bloque_cols else ""
+
+        if origen == "SOLO_SAP":
+            if ver == "Registro SAP":
+                fondo = "background-color: #FFFFFF; color: #111827;"
+            else:
+                fondo = "background-color: #FFFFFF; color: #111827;"
+        elif origen == "SOLO_SUGERIDA":
+            if ver == "Sugerida":
+                fondo = "background-color: #E8F5E9; color: #1B5E20;"
+            else:
+                fondo = "background-color: #FFFFFF; color: #111827;"
+        elif ver == "Sugerida":
+            fondo = "background-color: #E8F5E9; color: #1B5E20;"
+        else:
+            fondo = "background-color: #FFFFFF; color: #111827;"
+        return [f"{fondo} {borde_izq}"] * len(col_series)
+
+    table_styles = [
+        {
+            "selector": "th.col_heading",
+            "props": "white-space: normal !important; word-wrap: break-word !important; vertical-align: middle !important; min-width: 145px; padding: 8px 10px !important;",
+        },
+        {
+            "selector": "th.col_heading.level0.col0, th.col_heading.level0.col1, th.col_heading.level1.col0, th.col_heading.level1.col1, th.col_heading.level2.col0, th.col_heading.level2.col1",
+            "props": "min-width: 175px;",
+        },
+        {
+            "selector": "th.col_heading.level3",
+            "props": "font-weight: 800 !important; height: 40px;",
+        },
+        {
+            "selector": "th.col_heading.level1",
+            "props": "min-height: 54px; height: 54px;",
+        },
+        {
+            "selector": "td.data",
+            "props": "white-space: normal !important; word-wrap: break-word !important; padding: 6px 8px !important;",
+        },
+    ]
+    for col_idx, col_tuple in enumerate(df_out.columns):
+        ver = col_tuple[3]
+        origen = origen_por_col.get(col_idx, "AMBOS")
+        borde_izq = "border-left: 1.5px solid #000000 !important;" if col_idx in inicio_bloque_cols else ""
+        for lvl in range(4):
+            peso = "800" if lvl == 3 else "600"
+            if origen in ("SOLO_SAP", "SOLO_SUGERIDA"):
+                bg = f"background-color: #FFF9C4 !important; color: #5D4037 !important; font-weight: {peso} !important;"
+            elif lvl == 3 and ver == "Sugerida":
+                bg = "background-color: #E8F5E9 !important; color: #1B5E20 !important; font-weight: 800 !important;"
+            elif lvl == 3 and ver == "Registro SAP":
+                bg = "background-color: #FFFFFF !important; color: #111827 !important; font-weight: 800 !important;"
+            elif lvl == 3:
+                bg = "background-color: #F3F4F6 !important; color: #111827 !important; font-weight: 800 !important;"
+            else:
+                bg = "background-color: #FFFFFF !important; color: #111827 !important; font-weight: 600;"
+            table_styles.append(
+                {
+                    "selector": f"th.col_heading.level{lvl}.col{col_idx}",
+                    "props": f"{bg} {borde_izq}",
+                }
+            )
+
+    return df_out.style.set_table_styles(table_styles, overwrite=False).apply(_estilo_cuerpo_col, axis=0)
+
+
+def _aplicar_bordes_y_anchos(ws, inicio_bloque_cols: set[int], fila_version: int, fila_nombre: int):
+    ws.column_dimensions["A"].width = 14
+    ws.column_dimensions["B"].width = 38
+    for col_idx in range(3, ws.max_column + 1):
+        col_letter = openpyxl.utils.get_column_letter(col_idx)
+        nombre_val = str(ws.cell(fila_nombre, col_idx).value or "")
+        ws.column_dimensions[col_letter].width = max(18, min(36, len(nombre_val) // 2 + 12))
+
+    for col_idx in range(3, ws.max_column + 1):
+        es_inicio_material = col_idx in inicio_bloque_cols
+        for row_idx in range(1, ws.max_row + 1):
+            cell = ws.cell(row_idx, col_idx)
+            estilo_izq = (
+                Side(style="thin", color="000000")
+                if (es_inicio_material and row_idx <= fila_version)
+                else (Side(style="medium", color="000000") if es_inicio_material else cell.border.left)
+            )
+            cell.border = Border(
+                left=estilo_izq,
+                top=cell.border.top,
+                right=cell.border.right,
+                bottom=cell.border.bottom,
+            )
+
+    for r_idx in range(1, fila_version + 1):
+        if r_idx == fila_nombre:
+            ws.row_dimensions[r_idx].height = 42
+        elif r_idx == fila_version:
+            ws.row_dimensions[r_idx].height = 28
+        else:
+            ws.row_dimensions[r_idx].height = 24
+    for r_idx in range(fila_version + 1, ws.max_row + 1):
+        ws.row_dimensions[r_idx].height = 20
 
 
 def exportar_excel(df_comp: pd.DataFrame) -> bytes:
     buf = BytesIO()
     with pd.ExcelWriter(buf, engine="openpyxl") as writer:
-        df_comp.to_excel(writer, sheet_name="Todas_las_formulas", index=False)
-
-        resumen = (
-            df_comp.groupby(["Planta", "Codigo_SAP", "Estado_Formula"], as_index=False)
-            .agg(
-                N_Formula=("N_Formula", "first"),
-                Producto=("Producto", "first"),
-                Suma_SAP_Pct=("Pct_SAP", "sum"),
-                Suma_Sugerida_Pct=("Pct_Sugerida", "sum"),
-                Max_Dif_Abs=("Diferencia_pts", lambda s: round(s.abs().max(), 2)),
-            )
+        # 1. Hoja "Con diferencia": exactamente el desplegado en pantalla
+        df_dif = df_comp[df_comp["Formula_Diferente"]].copy()
+        df_mat_dif, bloques_dif, orig_dif, _ = _construir_matriz_df(
+            df_dif, ordenar_por_diferencia=False, incluir_fila_grupo_dif=False
         )
-        resumen.to_excel(writer, sheet_name="Resumen_formulas", index=False)
+        if not df_mat_dif.empty:
+            df_mat_dif.to_excel(writer, sheet_name="Con diferencia", index=False, header=False)
+            ws_dif = writer.sheets["Con diferencia"]
+            fill_blanco = PatternFill(start_color="FFFFFF", end_color="FFFFFF", fill_type="solid")
+            fill_verde = PatternFill(start_color="E8F5E9", end_color="E8F5E9", fill_type="solid")
+            fill_amarillo = PatternFill(start_color="FFF9C4", end_color="FFF9C4", fill_type="solid")
+            font_verde = Font(color="1B5E20", bold=True)
+            font_verde_norm = Font(color="1B5E20", bold=False)
+            font_amarillo = Font(color="5D4037", bold=True)
+            font_bold = Font(color="111827", bold=True)
 
-        ws = writer.sheets["Todas_las_formulas"]
-        fill_dif = PatternFill(start_color="FCE4D6", end_color="FCE4D6", fill_type="solid")
-        font_dif = Font(color="9C0006", bold=True)
-        estado_col = list(df_comp.columns).index("Estado_Formula") + 1
+            for c_idx in range(1, ws_dif.max_column + 1):
+                c4 = ws_dif.cell(4, c_idx)
+                c4.font = font_bold
+                c4.alignment = Alignment(horizontal="left" if c_idx == 2 else "center", vertical="center", wrap_text=True)
 
-        for row_idx in range(2, ws.max_row + 1):
-            if ws.cell(row_idx, estado_col).value == "DIFERENTE":
-                for col_idx in range(1, ws.max_column + 1):
-                    ws.cell(row_idx, col_idx).fill = fill_dif
-                ws.cell(row_idx, estado_col).font = font_dif
+            for c_idx in range(3, ws_dif.max_column + 1):
+                origen = orig_dif.get(c_idx - 1, "AMBOS")
+                ver = ws_dif.cell(4, c_idx).value
+                for r_idx in range(1, 5):
+                    cell = ws_dif.cell(r_idx, c_idx)
+                    cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+                    if origen in ("SOLO_SAP", "SOLO_SUGERIDA"):
+                        cell.fill = fill_amarillo
+                        cell.font = font_amarillo
+                    elif r_idx == 4 and ver == "Sugerida":
+                        cell.fill = fill_verde
+                        cell.font = font_verde
+                    else:
+                        cell.fill = fill_blanco
+                        cell.font = font_bold if r_idx == 4 else Font(color="111827", bold=False)
+
+                for r_idx in range(5, ws_dif.max_row + 1):
+                    cell = ws_dif.cell(r_idx, c_idx)
+                    cell.alignment = Alignment(horizontal="right", vertical="center", wrap_text=True)
+                    if origen == "SOLO_SAP":
+                        cell.fill = fill_blanco
+                    elif origen == "SOLO_SUGERIDA":
+                        cell.fill = fill_verde if ver == "Sugerida" else fill_blanco
+                        cell.font = font_verde_norm if ver == "Sugerida" else Font(color="111827")
+                    else:
+                        cell.fill = fill_verde if ver == "Sugerida" else fill_blanco
+                        cell.font = font_verde_norm if ver == "Sugerida" else Font(color="111827")
+
+            _aplicar_bordes_y_anchos(ws_dif, bloques_dif, fila_version=4, fila_nombre=2)
+
+        # 2. Hoja "Total fórmulas": todas las fórmulas analizadas, ordenadas partiendo por las que tengan diferencia
+        df_mat_tot, bloques_tot, orig_tot, dif_tot = _construir_matriz_df(
+            df_comp, ordenar_por_diferencia=True, incluir_fila_grupo_dif=True
+        )
+        if not df_mat_tot.empty:
+            df_mat_tot.to_excel(writer, sheet_name="Total fórmulas", index=False, header=False)
+            ws_tot = writer.sheets["Total fórmulas"]
+            fill_blanco = PatternFill(start_color="FFFFFF", end_color="FFFFFF", fill_type="solid")
+            fill_verde_hdr = PatternFill(start_color="E8F5E9", end_color="E8F5E9", fill_type="solid")
+            fill_rojo_hdr = PatternFill(start_color="FCE4D6", end_color="FCE4D6", fill_type="solid")
+            font_rojo_hdr = Font(color="9C0006", bold=True)
+            font_verde_hdr = Font(color="1B5E20", bold=True)
+            font_bold = Font(color="111827", bold=True)
+
+            for c_idx in range(1, ws_tot.max_column + 1):
+                c1 = ws_tot.cell(1, c_idx)
+                c1.font = font_bold
+                c5 = ws_tot.cell(5, c_idx)
+                c5.font = font_bold
+                c5.alignment = Alignment(horizontal="left" if c_idx == 2 else "center", vertical="center", wrap_text=True)
+
+            # Combinar fila 1 ("Con diferencia" / "Sin diferencia") una por cada fórmula (pares de columnas 3-4, 5-6, ...)
+            for c_idx in range(3, ws_tot.max_column, 2):
+                ws_tot.merge_cells(start_row=1, start_column=c_idx, end_row=1, end_column=c_idx + 1)
+
+            for c_idx in range(3, ws_tot.max_column + 1):
+                es_dif = dif_tot.get(c_idx - 1, False)
+                fill_hdr = fill_rojo_hdr if es_dif else fill_verde_hdr
+                font_hdr = font_rojo_hdr if es_dif else font_verde_hdr
+
+                for r_idx in range(1, 6):
+                    cell = ws_tot.cell(r_idx, c_idx)
+                    cell.fill = fill_hdr
+                    cell.font = font_hdr if r_idx in (1, 5) else Font(color="111827", bold=(r_idx == 1))
+                    cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+
+                for r_idx in range(6, ws_tot.max_row + 1):
+                    cell = ws_tot.cell(r_idx, c_idx)
+                    cell.fill = fill_blanco
+                    cell.alignment = Alignment(horizontal="right", vertical="center", wrap_text=True)
+
+            _aplicar_bordes_y_anchos(ws_tot, bloques_tot, fila_version=5, fila_nombre=3)
 
     buf.seek(0)
     return buf.getvalue()
@@ -295,17 +679,21 @@ with col2:
     )
 
 hoy = date.today()
-rango_fechas = st.date_input(
-    "Rango de fechas SAP (si no eliges o dejas un día, se usa la fecha seleccionada)",
-    value=(hoy, hoy),
-)
+col_f1, col_f2 = st.columns(2)
+with col_f1:
+    fecha_desde = st.date_input(
+        "Fecha inicio SAP",
+        value=hoy,
+    )
+with col_f2:
+    fecha_hasta = st.date_input(
+        "Fecha fin SAP",
+        value=hoy,
+    )
 
-if isinstance(rango_fechas, tuple) and len(rango_fechas) == 2:
-    fecha_desde, fecha_hasta = rango_fechas
-elif isinstance(rango_fechas, tuple) and len(rango_fechas) == 1:
-    fecha_desde = fecha_hasta = rango_fechas[0]
-else:
-    fecha_desde = fecha_hasta = rango_fechas
+if fecha_desde > fecha_hasta:
+    st.warning("La fecha de inicio es posterior a la fecha de fin; se ajustará el rango para el cruce.")
+    fecha_desde, fecha_hasta = fecha_hasta, fecha_desde
 
 if archivo_prog and archivo_sap:
     df_prog, alertas_100 = parsear_programa(archivo_prog.getvalue())
@@ -324,16 +712,16 @@ if archivo_prog and archivo_sap:
     m2.metric("Fórmulas diferentes", n_dif)
     m3.metric("Rango SAP", f"{fecha_desde} → {fecha_hasta}")
 
-    st.subheader("Diferencias (formato Programa · SAP vs Sugerida)")
-    df_pantalla = construir_formato_pantalla(df_comp)
-    if df_pantalla.empty:
+    st.subheader("Diferencias (ALISUR → SEGRA, derecha a izquierda · Registro SAP vs Sugerida)")
+    styled_pantalla = construir_formato_pantalla(df_comp)
+    if styled_pantalla is None:
         st.success("No se encontraron diferencias entre las fórmulas del programa y SAP.")
     else:
-        st.dataframe(df_pantalla, use_container_width=True)
+        st.dataframe(styled_pantalla, use_container_width=True)
 
     excel_bytes = exportar_excel(df_comp)
     st.download_button(
-        label="Descargar Excel (todas las fórmulas marcando diferencias)",
+        label="Descargar Excel (Con diferencia y Total fórmulas)",
         data=excel_bytes,
         file_name=f"cruce_formulas_{fecha_desde}_{fecha_hasta}.xlsx",
         mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
