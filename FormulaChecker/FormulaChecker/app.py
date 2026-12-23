@@ -137,6 +137,18 @@ def parsear_programa(file_bytes: bytes) -> tuple[pd.DataFrame, list[dict[str, An
     return df_prog, alertas_100
 
 
+def _limpio_texto(val: Any) -> str:
+    if val is None:
+        return ""
+    try:
+        if pd.isna(val):
+            return ""
+    except (TypeError, ValueError):
+        pass
+    s = str(val).strip()
+    return "" if s.lower() in ("nan", "none", "nat") else s
+
+
 def parsear_sap(file_bytes: bytes, fecha_desde: date, fecha_hasta: date) -> pd.DataFrame:
     df_sap = pd.read_excel(BytesIO(file_bytes), sheet_name="Sheet1")
     df_sap = df_sap.dropna(subset=["Producto terminado"]).copy()
@@ -166,8 +178,17 @@ def parsear_sap(file_bytes: bytes, fecha_desde: date, fecha_hasta: date) -> pd.D
         max_f = num_f.groupby([df_sap["Planta"], df_sap["Codigo_SAP"]]).transform("max")
         df_sap = df_sap[(num_f == max_f) | (max_f.isna())].copy()
 
+    col_mp_txt = "Texto breve de material.1" if "Texto breve de material.1" in df_sap.columns else None
+    if col_mp_txt:
+        df_sap["Texto_MP_SAP"] = df_sap[col_mp_txt].apply(_limpio_texto)
+    else:
+        df_sap["Texto_MP_SAP"] = ""
+
+    df_sap["Producto_SAP"] = df_sap["Texto breve de material"].apply(_limpio_texto)
+
     df_sap = df_sap.groupby(["Planta", "Codigo_SAP", "SKU"], as_index=False).agg(
-        Producto_SAP=("Texto breve de material", "first"),
+        Producto_SAP=("Producto_SAP", lambda s: next((x for x in s if x), "")),
+        Texto_MP_SAP=("Texto_MP_SAP", lambda s: next((x for x in s if x), "")),
         Pct_SAP=("Pct_SAP", "sum"),
     )
     df_sap["Pct_SAP"] = df_sap["Pct_SAP"].round(2)
@@ -178,9 +199,57 @@ def comparar_formulas(df_prog: pd.DataFrame, df_sap: pd.DataFrame) -> pd.DataFra
     claves = ["Planta", "Codigo_SAP", "SKU"]
     merged = pd.merge(df_prog, df_sap, on=claves, how="outer", indicator=True)
 
-    merged["Planta"] = merged["Planta"].fillna("")
-    merged["Codigo_SAP"] = merged["Codigo_SAP"].fillna("")
-    merged["SKU"] = merged["SKU"].fillna("")
+    merged["Planta"] = merged["Planta"].apply(_limpio_texto)
+    merged["Codigo_SAP"] = merged["Codigo_SAP"].apply(_limpio_texto)
+    merged["SKU"] = merged["SKU"].apply(_limpio_texto)
+
+    if "Producto" not in merged.columns:
+        merged["Producto"] = ""
+    if "Producto_SAP" not in merged.columns:
+        merged["Producto_SAP"] = ""
+    if "Ingrediente" not in merged.columns:
+        merged["Ingrediente"] = ""
+    if "Texto_MP_SAP" not in merged.columns:
+        merged["Texto_MP_SAP"] = ""
+
+    merged["Producto"] = merged["Producto"].apply(_limpio_texto)
+    merged["Producto_SAP"] = merged["Producto_SAP"].apply(_limpio_texto)
+    merged["Ingrediente"] = merged["Ingrediente"].apply(_limpio_texto)
+    merged["Texto_MP_SAP"] = merged["Texto_MP_SAP"].apply(_limpio_texto)
+
+    # Rellenar nombre de material si falta en alguno de los lados
+    mapa_prod_sap = (
+        merged[merged["Producto_SAP"] != ""]
+        .groupby(["Planta", "Codigo_SAP"])["Producto_SAP"]
+        .first()
+        .to_dict()
+    )
+    mapa_prod_prog = (
+        merged[merged["Producto"] != ""]
+        .groupby(["Planta", "Codigo_SAP"])["Producto"]
+        .first()
+        .to_dict()
+    )
+    merged["Producto_SAP"] = [
+        ps or mapa_prod_sap.get((p, c), "") or mapa_prod_prog.get((p, c), "")
+        for p, c, ps in zip(merged["Planta"], merged["Codigo_SAP"], merged["Producto_SAP"])
+    ]
+    merged["Producto"] = [
+        pr or mapa_prod_prog.get((p, c), "") or mapa_prod_sap.get((p, c), "")
+        for p, c, pr in zip(merged["Planta"], merged["Codigo_SAP"], merged["Producto"])
+    ]
+
+    # Rellenar Ingrediente (columna SKU/Ingrediente) con el segundo "Texto breve de material" de SAP si está vacío/NaN
+    mapa_mp_sap = (
+        merged[merged["Texto_MP_SAP"] != ""]
+        .groupby("SKU")["Texto_MP_SAP"]
+        .first()
+        .to_dict()
+    )
+    merged["Ingrediente"] = [
+        ing or mp or (f"SKU {sku}" if sku else "")
+        for sku, ing, mp in zip(merged["SKU"], merged["Ingrediente"], merged["Texto_MP_SAP"])
+    ]
 
     prog_pairs = (
         set(zip(df_prog["Planta"], df_prog["Codigo_SAP"]))
@@ -319,7 +388,13 @@ def _construir_matriz_df(
     else:
         formulas_ord = _orden_formulas_alisur_segra_desc(formulas)
 
-    skus = base[["SKU", "Ingrediente"]].drop_duplicates(subset=["SKU"]).sort_values("SKU")
+    skus_df = base[["SKU", "Ingrediente"]].copy()
+    skus_df["Ingrediente"] = skus_df["Ingrediente"].apply(_limpio_texto)
+    skus = (
+        skus_df.groupby("SKU", as_index=False)["Ingrediente"]
+        .agg(lambda s: next((x for x in s if x), ""))
+        .sort_values("SKU")
+    )
     lookup = {
         (r.Planta, r.Codigo_SAP, r.SKU): (r.Pct_SAP, r.Pct_Sugerida)
         for r in base.itertuples(index=False)
@@ -340,7 +415,7 @@ def _construir_matriz_df(
         n_form = str(f.N_Formula or "-")
         cod_sap = str(f.Codigo_SAP or "")
         combo_fm = _etiqueta_formula_material(n_form, cod_sap)
-        nombre_mat = str(f.Producto or f.Producto_SAP or "")
+        nombre_mat = _limpio_texto(f.Producto) or _limpio_texto(f.Producto_SAP) or cod_sap
         planta = str(f.Planta or "")
         origen = str(getattr(f, "Origen_Formula", "AMBOS") or "AMBOS")
         es_dif = bool(getattr(f, "Formula_Diferente", True))
@@ -403,7 +478,13 @@ def construir_formato_pantalla(df_comp: pd.DataFrame):
         .drop_duplicates(subset=["Planta", "Codigo_SAP"])
     )
     formulas_ord = _orden_formulas_alisur_segra_desc(formulas)
-    skus = df_dif[["SKU", "Ingrediente"]].drop_duplicates(subset=["SKU"]).sort_values("SKU")
+    skus_df = df_dif[["SKU", "Ingrediente"]].copy()
+    skus_df["Ingrediente"] = skus_df["Ingrediente"].apply(_limpio_texto)
+    skus = (
+        skus_df.groupby("SKU", as_index=False)["Ingrediente"]
+        .agg(lambda s: next((x for x in s if x), ""))
+        .sort_values("SKU")
+    )
     lookup = {
         (r.Planta, r.Codigo_SAP, r.SKU): (r.Pct_SAP, r.Pct_Sugerida)
         for r in df_dif.itertuples(index=False)
@@ -421,7 +502,7 @@ def construir_formato_pantalla(df_comp: pd.DataFrame):
         n_form = str(f.N_Formula or "-")
         cod_sap = str(f.Codigo_SAP or "")
         combo_fm = _etiqueta_formula_material(n_form, cod_sap)
-        nombre_mat = str(f.Producto or f.Producto_SAP or "")
+        nombre_mat = _limpio_texto(f.Producto) or _limpio_texto(f.Producto_SAP) or cod_sap
         planta = str(f.Planta or "")
         origen = str(f.Origen_Formula or "AMBOS")
 
@@ -587,7 +668,13 @@ def renderizar_tabla_pantalla_html(df_comp: pd.DataFrame) -> str | None:
         .drop_duplicates(subset=["Planta", "Codigo_SAP"])
     )
     formulas_ord = _orden_formulas_alisur_segra_desc(formulas)
-    skus = df_dif[["SKU", "Ingrediente"]].drop_duplicates(subset=["SKU"]).sort_values("SKU")
+    skus_df = df_dif[["SKU", "Ingrediente"]].copy()
+    skus_df["Ingrediente"] = skus_df["Ingrediente"].apply(_limpio_texto)
+    skus = (
+        skus_df.groupby("SKU", as_index=False)["Ingrediente"]
+        .agg(lambda s: next((x for x in s if x), ""))
+        .sort_values("SKU")
+    )
     lookup = {
         (r.Planta, r.Codigo_SAP, r.SKU): (r.Pct_SAP, r.Pct_Sugerida)
         for r in df_dif.itertuples(index=False)
@@ -670,11 +757,42 @@ def renderizar_tabla_pantalla_html(df_comp: pd.DataFrame) -> str | None:
       table.mat-tbl thead tr:nth-child(2) th { top: 31px; }
       table.mat-tbl thead tr:nth-child(3) th { top: 75px; }
       table.mat-tbl thead tr:nth-child(4) th { top: 106px; }
+
+      /* Fijar las dos primeras columnas (SKU e Ingrediente / cabecera izquierda) al desplazar horizontalmente */
+      table.mat-tbl th.mat-left,
+      table.mat-tbl td.mat-sku,
+      table.mat-tbl td.mat-ing {
+        position: sticky;
+        background: #F8FAFC;
+      }
+      table.mat-tbl th.mat-left:nth-child(1),
+      table.mat-tbl td.mat-sku {
+        left: 0;
+        min-width: 96px;
+        max-width: 96px;
+        z-index: 3;
+      }
+      table.mat-tbl th.mat-left:nth-child(2),
+      table.mat-tbl td.mat-ing {
+        left: 96px;
+        min-width: 240px;
+        max-width: 340px;
+        border-right: 2.5px solid #000000 !important;
+        z-index: 3;
+      }
+      table.mat-tbl td.mat-sku,
+      table.mat-tbl td.mat-ing {
+        background: #FFFFFF;
+      }
+      table.mat-tbl thead th.mat-left {
+        z-index: 5;
+        background: #F8FAFC;
+      }
     </style>
     """
 
     # Cabeceras
-    r_fm = ['<th class="mat-left" rowspan="3">N° fórmula / Material</th>', '<th class="mat-left" rowspan="3"></th>']
+    r_fm = ['<th class="mat-left" rowspan="3">N° fórmula / Material</th>', '<th class="mat-left" rowspan="3">Detalle</th>']
     r_nom = []
     r_pl = []
     r_ver = ['<th class="mat-left mat-ver">SKU</th>', '<th class="mat-left mat-ver">Ingrediente</th>']
@@ -683,7 +801,7 @@ def renderizar_tabla_pantalla_html(df_comp: pd.DataFrame) -> str | None:
         n_form = str(f.N_Formula or "-")
         cod_sap = str(f.Codigo_SAP or "")
         combo_fm = _etiqueta_formula_material(n_form, cod_sap)
-        nombre_mat = str(f.Producto or f.Producto_SAP or "")
+        nombre_mat = _limpio_texto(f.Producto) or _limpio_texto(f.Producto_SAP) or cod_sap
         planta = str(f.Planta or "")
         origen = str(f.Origen_Formula or "AMBOS")
         es_excl = origen in ("SOLO_SAP", "SOLO_SUGERIDA")
@@ -863,17 +981,17 @@ def exportar_excel(df_comp: pd.DataFrame) -> bytes:
     return buf.getvalue()
 
 
-st.title("FormulaChecker"+"\n"+"Comparación entre las sugerencias entregadas por NutrimMix y lo ingresado a SAP")
+st.title("Cruce de Fórmulas: Programa (ALISUR / SEGRA) vs SAP")
 
 col1, col2 = st.columns(2)
 with col1:
     archivo_prog = st.file_uploader(
-        "1. Programa (Con las sugerencias de cambio fórmulas)",
+        "1. Programa (con hojas 'Fórmulas ALISUR' y 'Fórmulas SEGRA')",
         type=["xlsx", "xls"],
     )
 with col2:
     archivo_sap = st.file_uploader(
-        "2. Reporte SAP (Transacción ZNA017)",
+        "2. Reporte SAP (con 'Producto terminado', 'Materia prima', 'Porcentaje', 'Fecha')",
         type=["xlsx", "xls"],
     )
 
