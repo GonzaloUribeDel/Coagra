@@ -664,7 +664,7 @@ def exportar_excel(df_comp: pd.DataFrame) -> bytes:
     return buf.getvalue()
 
 
-st.title("Cruce de Fórmulas: Programa (ALISUR / SEGRA) vs SAP")
+st.title("FórmulaChecker: Revisión de cambio de fórmulas")
 
 col1, col2 = st.columns(2)
 with col1:
