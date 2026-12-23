@@ -536,20 +536,21 @@ def _aplicar_bordes_y_anchos(ws, inicio_bloque_cols: set[int], fila_version: int
         nombre_val = str(ws.cell(fila_nombre, col_idx).value or "")
         ws.column_dimensions[col_letter].width = max(18, min(36, len(nombre_val) // 2 + 12))
 
-    for col_idx in range(3, ws.max_column + 1):
-        es_inicio_material = col_idx in inicio_bloque_cols
-        for row_idx in range(1, ws.max_row + 1):
+    grid_side = Side(style="thin", color="CBD5E1")
+    blk_side = Side(style="medium", color="000000")
+
+    for row_idx in range(1, ws.max_row + 1):
+        for col_idx in range(1, ws.max_column + 1):
             cell = ws.cell(row_idx, col_idx)
-            estilo_izq = (
-                Side(style="thin", color="000000")
-                if (es_inicio_material and row_idx <= fila_version)
-                else (Side(style="medium", color="000000") if es_inicio_material else cell.border.left)
-            )
+            es_inicio_mat = col_idx in inicio_bloque_cols
+            es_fin_mat = (col_idx >= 3 and col_idx % 2 == 0)
+            left_s = blk_side if es_inicio_mat else grid_side
+            right_s = blk_side if es_fin_mat else grid_side
             cell.border = Border(
-                left=estilo_izq,
-                top=cell.border.top,
-                right=cell.border.right,
-                bottom=cell.border.bottom,
+                left=left_s,
+                right=right_s,
+                top=grid_side,
+                bottom=grid_side,
             )
 
     for r_idx in range(1, fila_version + 1):
@@ -561,6 +562,203 @@ def _aplicar_bordes_y_anchos(ws, inicio_bloque_cols: set[int], fila_version: int
             ws.row_dimensions[r_idx].height = 24
     for r_idx in range(fila_version + 1, ws.max_row + 1):
         ws.row_dimensions[r_idx].height = 20
+
+
+
+
+def _fmt_pct_1dec(val: Any) -> str:
+    if val is None or val == "" or (isinstance(val, float) and pd.isna(val)):
+        return ""
+    try:
+        return f"{float(val):.1f}"
+    except (ValueError, TypeError):
+        return str(val)
+
+
+def renderizar_tabla_pantalla_html(df_comp: pd.DataFrame) -> str | None:
+    df_dif = df_comp[df_comp["Formula_Diferente"]].copy()
+    if df_dif.empty:
+        return None
+
+    formulas = (
+        df_dif[
+            ["Planta", "Codigo_SAP", "N_Formula", "Producto", "Producto_SAP", "Origen_Formula"]
+        ]
+        .drop_duplicates(subset=["Planta", "Codigo_SAP"])
+    )
+    formulas_ord = _orden_formulas_alisur_segra_desc(formulas)
+    skus = df_dif[["SKU", "Ingrediente"]].drop_duplicates(subset=["SKU"]).sort_values("SKU")
+    lookup = {
+        (r.Planta, r.Codigo_SAP, r.SKU): (r.Pct_SAP, r.Pct_Sugerida)
+        for r in df_dif.itertuples(index=False)
+    }
+
+    n_mat = len(formulas_ord)
+    total_cols = 2 + n_mat * 2
+
+    css = """
+    <style>
+      .mat-wrap {
+        overflow-x: auto;
+        max-height: 72vh;
+        border: 1px solid #CBD5E1;
+        border-radius: 6px;
+        background: #FFFFFF;
+      }
+      table.mat-tbl {
+        border-collapse: collapse;
+        width: max-content;
+        min-width: 100%;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        font-size: 12.5px;
+      }
+      table.mat-tbl th, table.mat-tbl td {
+        border-top: 1px solid #CBD5E1;
+        border-bottom: 1px solid #CBD5E1;
+        border-left: 1px solid #CBD5E1;
+        border-right: 1px solid #CBD5E1;
+        padding: 6px 8px;
+        vertical-align: middle;
+        white-space: normal;
+        word-break: break-word;
+      }
+      table.mat-tbl th.mat-left, table.mat-tbl td.mat-left {
+        text-align: left;
+        background: #F8FAFC;
+        color: #111827;
+        font-weight: 700;
+      }
+      table.mat-tbl th.mat-meta {
+        text-align: center;
+        min-width: 150px;
+        max-width: 230px;
+      }
+      table.mat-tbl th.mat-ver {
+        text-align: center;
+        font-weight: 800;
+        min-width: 86px;
+      }
+      table.mat-tbl td.mat-sku {
+        font-weight: 700;
+        text-align: center;
+        background: #FFFFFF;
+        color: #111827;
+      }
+      table.mat-tbl td.mat-ing {
+        text-align: left;
+        background: #FFFFFF;
+        color: #111827;
+        min-width: 220px;
+        max-width: 340px;
+      }
+      table.mat-tbl td.mat-val {
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+      }
+      /* Línea negra vertical continua de arriba a abajo entre materiales */
+      table.mat-tbl .blk-start {
+        border-left: 2.5px solid #000000 !important;
+      }
+      table.mat-tbl .blk-end {
+        border-right: 2.5px solid #000000 !important;
+      }
+      table.mat-tbl thead th {
+        position: sticky;
+        z-index: 2;
+      }
+      table.mat-tbl thead tr:nth-child(1) th { top: 0; }
+      table.mat-tbl thead tr:nth-child(2) th { top: 31px; }
+      table.mat-tbl thead tr:nth-child(3) th { top: 75px; }
+      table.mat-tbl thead tr:nth-child(4) th { top: 106px; }
+    </style>
+    """
+
+    # Cabeceras
+    r_fm = ['<th class="mat-left" rowspan="3">N° fórmula / Material</th>', '<th class="mat-left" rowspan="3"></th>']
+    r_nom = []
+    r_pl = []
+    r_ver = ['<th class="mat-left mat-ver">SKU</th>', '<th class="mat-left mat-ver">Ingrediente</th>']
+
+    for idx_f, f in enumerate(formulas_ord):
+        n_form = str(f.N_Formula or "-")
+        cod_sap = str(f.Codigo_SAP or "")
+        combo_fm = _etiqueta_formula_material(n_form, cod_sap)
+        nombre_mat = str(f.Producto or f.Producto_SAP or "")
+        planta = str(f.Planta or "")
+        origen = str(f.Origen_Formula or "AMBOS")
+        es_excl = origen in ("SOLO_SAP", "SOLO_SUGERIDA")
+
+        hdr_bg = "#FFF9C4" if es_excl else "#FFFFFF"
+        hdr_fg = "#5D4037" if es_excl else "#111827"
+        blk_cls = " blk-start blk-end"
+
+        r_fm.append(
+            f'<th class="mat-meta{blk_cls}" colspan="2" style="background:{hdr_bg};color:{hdr_fg};font-weight:700;">{combo_fm}</th>'
+        )
+        r_nom.append(
+            f'<th class="mat-meta{blk_cls}" colspan="2" style="background:{hdr_bg};color:{hdr_fg};font-weight:500;height:44px;">{nombre_mat}</th>'
+        )
+        r_pl.append(
+            f'<th class="mat-meta{blk_cls}" colspan="2" style="background:{hdr_bg};color:{hdr_fg};font-weight:700;">{planta}</th>'
+        )
+
+        if es_excl:
+            sap_bg, sap_fg = "#FFF9C4", "#5D4037"
+            sug_bg, sug_fg = "#FFF9C4", "#5D4037"
+        else:
+            sap_bg, sap_fg = "#FFFFFF", "#111827"
+            sug_bg, sug_fg = "#E8F5E9", "#1B5E20"
+
+        r_ver.append(
+            f'<th class="mat-ver blk-start" style="background:{sap_bg};color:{sap_fg};">Registro SAP</th>'
+        )
+        r_ver.append(
+            f'<th class="mat-ver blk-end" style="background:{sug_bg};color:{sug_fg};">Sugerida</th>'
+        )
+
+    thead_html = (
+        "<thead>"
+        f"<tr>{''.join(r_fm)}</tr>"
+        f"<tr>{''.join(r_nom)}</tr>"
+        f"<tr>{''.join(r_pl)}</tr>"
+        f"<tr>{''.join(r_ver)}</tr>"
+        "</thead>"
+    )
+
+    body_rows: list[str] = []
+    for s in skus.itertuples(index=False):
+        tds = [
+            f'<td class="mat-sku">{s.SKU}</td>',
+            f'<td class="mat-ing">{s.Ingrediente}</td>',
+        ]
+        for f in formulas_ord:
+            origen = str(f.Origen_Formula or "AMBOS")
+            pct_sap, pct_sug = lookup.get((f.Planta, f.Codigo_SAP, s.SKU), (None, None))
+            if origen == "SOLO_SAP":
+                val_sap = _fmt_pct_1dec(0.0 if pct_sap is None or pd.isna(pct_sap) else pct_sap)
+                val_sug = ""
+                sap_bg, sap_fg = "#FFFFFF", "#111827"
+                sug_bg, sug_fg = "#FFFFFF", "#111827"
+            elif origen == "SOLO_SUGERIDA":
+                val_sap = ""
+                val_sug = _fmt_pct_1dec(0.0 if pct_sug is None or pd.isna(pct_sug) else pct_sug)
+                sap_bg, sap_fg = "#FFFFFF", "#111827"
+                sug_bg, sug_fg = "#E8F5E9", "#1B5E20"
+            else:
+                val_sap = _fmt_pct_1dec(0.0 if pct_sap is None or pd.isna(pct_sap) else pct_sap)
+                val_sug = _fmt_pct_1dec(0.0 if pct_sug is None or pd.isna(pct_sug) else pct_sug)
+                sap_bg, sap_fg = "#FFFFFF", "#111827"
+                sug_bg, sug_fg = "#E8F5E9", "#1B5E20"
+
+            tds.append(
+                f'<td class="mat-val blk-start" style="background:{sap_bg};color:{sap_fg};">{val_sap}</td>'
+            )
+            tds.append(
+                f'<td class="mat-val blk-end" style="background:{sug_bg};color:{sug_fg};">{val_sug}</td>'
+            )
+        body_rows.append(f"<tr>{''.join(tds)}</tr>")
+
+    return f'{css}<div class="mat-wrap"><table class="mat-tbl">{thead_html}<tbody>{"".join(body_rows)}</tbody></table></div>'
 
 
 def exportar_excel(df_comp: pd.DataFrame) -> bytes:
@@ -656,6 +854,7 @@ def exportar_excel(df_comp: pd.DataFrame) -> bytes:
                 for r_idx in range(6, ws_tot.max_row + 1):
                     cell = ws_tot.cell(r_idx, c_idx)
                     cell.fill = fill_blanco
+                    cell.font = Font(color="111827", bold=False)
                     cell.alignment = Alignment(horizontal="right", vertical="center", wrap_text=True)
 
             _aplicar_bordes_y_anchos(ws_tot, bloques_tot, fila_version=5, fila_nombre=3)
@@ -664,18 +863,17 @@ def exportar_excel(df_comp: pd.DataFrame) -> bytes:
     return buf.getvalue()
 
 
-st.title("FormulaChecker"+"\n"+"Revisión de cambio de fórmulas, comparando las sugerencias de NutriMix con lo ingresado a SAP")
-
+st.title("Cruce de Fórmulas: Programa (ALISUR / SEGRA) vs SAP")
 
 col1, col2 = st.columns(2)
 with col1:
     archivo_prog = st.file_uploader(
-        "1. Programa (Con las fórmulas a cambiar)",
+        "1. Programa (con hojas 'Fórmulas ALISUR' y 'Fórmulas SEGRA')",
         type=["xlsx", "xls"],
     )
 with col2:
     archivo_sap = st.file_uploader(
-        "2. Fórmulas de SAP (Transacción ZNA017)",
+        "2. Reporte SAP (con 'Producto terminado', 'Materia prima', 'Porcentaje', 'Fecha')",
         type=["xlsx", "xls"],
     )
 
@@ -683,12 +881,12 @@ hoy = date.today()
 col_f1, col_f2 = st.columns(2)
 with col_f1:
     fecha_desde = st.date_input(
-        "Desde",
+        "Fecha inicio SAP",
         value=hoy,
     )
 with col_f2:
     fecha_hasta = st.date_input(
-        "Hasta",
+        "Fecha fin SAP",
         value=hoy,
     )
 
@@ -714,11 +912,11 @@ if archivo_prog and archivo_sap:
     m3.metric("Rango SAP", f"{fecha_desde} → {fecha_hasta}")
 
     st.subheader("Diferencias (ALISUR → SEGRA, derecha a izquierda · Registro SAP vs Sugerida)")
-    styled_pantalla = construir_formato_pantalla(df_comp)
-    if styled_pantalla is None:
+    html_pantalla = renderizar_tabla_pantalla_html(df_comp)
+    if html_pantalla is None:
         st.success("No se encontraron diferencias entre las fórmulas del programa y SAP.")
     else:
-        st.dataframe(styled_pantalla, use_container_width=True)
+        st.markdown(html_pantalla, unsafe_allow_html=True)
 
     excel_bytes = exportar_excel(df_comp)
     st.download_button(
