@@ -838,7 +838,7 @@ def exportar_excel(df_comp: pd.DataFrame) -> bytes:
 
                 for r_idx in range(5, ws_dif.max_row + 1):
                     cell = ws_dif.cell(r_idx, c_idx)
-                    cell.alignment = Alignment(horizontal="right", vertical="center", wrap_text=True)
+                    cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
                     if origen == "SOLO_SAP":
                         cell.font = Font(color="111827")
                     elif origen == "SOLO_SUGERIDA":
@@ -896,7 +896,7 @@ def exportar_excel(df_comp: pd.DataFrame) -> bytes:
                     cell = ws_tot.cell(r_idx, c_idx)
                     cell.fill = fill_blanco
                     cell.font = Font(color="111827", bold=False)
-                    cell.alignment = Alignment(horizontal="right", vertical="center", wrap_text=True)
+                    cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
 
             _aplicar_bordes_y_anchos(ws_tot, bloques_tot, fila_version=5, fila_nombre=3)
 
