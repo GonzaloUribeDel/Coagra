@@ -788,7 +788,8 @@ def exportar_excel(df_comp: pd.DataFrame) -> bytes:
         if not df_mat_dif.empty:
             df_mat_dif.to_excel(writer, sheet_name="Con diferencia", index=False, header=False)
             ws_dif = writer.sheets["Con diferencia"]
-            fill_blanco = PatternFill(start_color="FFFFFF", end_color="FFFFFF", fill_type="solid")
+            ws_dif.views.sheetView[0].showGridLines = True
+            fill_hdr_izq = PatternFill(start_color="F8FAFC", end_color="F8FAFC", fill_type="solid")
             fill_verde = PatternFill(start_color="E8F5E9", end_color="E8F5E9", fill_type="solid")
             fill_amarillo = PatternFill(start_color="FFF9C4", end_color="FFF9C4", fill_type="solid")
             font_verde = Font(color="1B5E20", bold=True)
@@ -796,10 +797,26 @@ def exportar_excel(df_comp: pd.DataFrame) -> bytes:
             font_amarillo = Font(color="5D4037", bold=True)
             font_bold = Font(color="111827", bold=True)
 
-            for c_idx in range(1, ws_dif.max_column + 1):
-                c4 = ws_dif.cell(4, c_idx)
-                c4.font = font_bold
-                c4.alignment = Alignment(horizontal="left" if c_idx == 2 else "center", vertical="center", wrap_text=True)
+            # Cabecera izquierda (columnas 1 y 2, filas 1-4): fondo suave para distinguir cabeceras
+            for r_idx in range(1, 5):
+                for c_idx in (1, 2):
+                    cell = ws_dif.cell(r_idx, c_idx)
+                    cell.fill = fill_hdr_izq
+                    cell.font = font_bold
+                    cell.alignment = Alignment(
+                        horizontal="left" if (r_idx <= 3 or c_idx == 2) else "center",
+                        vertical="center",
+                        wrap_text=True,
+                    )
+
+            # Cuerpo izquierdo (columnas 1 y 2, filas 5+): sin fill sólido para que se vea la cuadrícula nativa de Excel
+            for r_idx in range(5, ws_dif.max_row + 1):
+                c1 = ws_dif.cell(r_idx, 1)
+                c1.font = font_bold
+                c1.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+                c2 = ws_dif.cell(r_idx, 2)
+                c2.font = Font(color="111827", bold=False)
+                c2.alignment = Alignment(horizontal="left", vertical="center", wrap_text=True)
 
             for c_idx in range(3, ws_dif.max_column + 1):
                 origen = orig_dif.get(c_idx - 1, "AMBOS")
@@ -813,21 +830,29 @@ def exportar_excel(df_comp: pd.DataFrame) -> bytes:
                     elif r_idx == 4 and ver == "Sugerida":
                         cell.fill = fill_verde
                         cell.font = font_verde
+                    elif r_idx <= 3:
+                        cell.fill = fill_hdr_izq
+                        cell.font = font_bold if r_idx == 1 else Font(color="111827", bold=False)
                     else:
-                        cell.fill = fill_blanco
-                        cell.font = font_bold if r_idx == 4 else Font(color="111827", bold=False)
+                        cell.font = font_bold
 
                 for r_idx in range(5, ws_dif.max_row + 1):
                     cell = ws_dif.cell(r_idx, c_idx)
                     cell.alignment = Alignment(horizontal="right", vertical="center", wrap_text=True)
                     if origen == "SOLO_SAP":
-                        cell.fill = fill_blanco
+                        cell.font = Font(color="111827")
                     elif origen == "SOLO_SUGERIDA":
-                        cell.fill = fill_verde if ver == "Sugerida" else fill_blanco
-                        cell.font = font_verde_norm if ver == "Sugerida" else Font(color="111827")
+                        if ver == "Sugerida":
+                            cell.fill = fill_verde
+                            cell.font = font_verde_norm
+                        else:
+                            cell.font = Font(color="111827")
                     else:
-                        cell.fill = fill_verde if ver == "Sugerida" else fill_blanco
-                        cell.font = font_verde_norm if ver == "Sugerida" else Font(color="111827")
+                        if ver == "Sugerida":
+                            cell.fill = fill_verde
+                            cell.font = font_verde_norm
+                        else:
+                            cell.font = Font(color="111827")
 
             _aplicar_bordes_y_anchos(ws_dif, bloques_dif, fila_version=4, fila_nombre=2)
 
