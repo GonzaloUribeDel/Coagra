@@ -8,6 +8,7 @@ import openpyxl
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 import pandas as pd
 import streamlit as st
+import streamlit.components.v1 as components
 
 st.set_page_config(page_title="Comparador Fórmulas vs SAP", layout="wide")
 
@@ -926,46 +927,7 @@ def renderizar_tabla_pantalla_html(df_comp: pd.DataFrame) -> str | None:
             )
         body_rows.append(f"<tr>{''.join(tds)}</tr>")
 
-    uid = "tbl_" + str(abs(hash(thead_html)) % 10000000)
-    js_sync = f"""
-    <script>
-    (function() {{
-      const wrap = document.getElementById("{uid}");
-      if (!wrap) return;
-      const tbl = wrap.querySelector("table.mat-tbl");
-      if (!tbl) return;
-      const rows = Array.from(tbl.querySelectorAll("thead tr"));
-      function applyStickyOffsets() {{
-        let cumTop = 0;
-        rows.forEach((tr) => {{
-          const h = Math.round(tr.getBoundingClientRect().height) || 34;
-          tr.querySelectorAll("th").forEach((th) => {{
-            th.style.top = cumTop + "px";
-          }});
-          cumTop += h;
-        }});
-        const r4 = rows[3];
-        if (r4) {{
-          const ths = r4.querySelectorAll("th.mat-left");
-          if (ths.length >= 2) {{
-            const w0 = Math.round(ths[0].getBoundingClientRect().width) || 96;
-            ths[0].style.left = "0px";
-            ths[1].style.left = w0 + "px";
-            tbl.querySelectorAll("tbody tr").forEach((tr) => {{
-              const td0 = tr.querySelector("td.mat-sku");
-              const td1 = tr.querySelector("td.mat-ing");
-              if (td0) td0.style.left = "0px";
-              if (td1) td1.style.left = w0 + "px";
-            }});
-          }}
-        }}
-      }}
-      applyStickyOffsets();
-      window.addEventListener("resize", applyStickyOffsets);
-    }})();
-    </script>
-    """
-    return f'{css}<div id="{uid}" class="mat-wrap"><table class="mat-tbl">{thead_html}<tbody>{"".join(body_rows)}</tbody></table></div>{js_sync}
+    return f"""{css}<div class="mat-wrap"><table class="mat-tbl">{thead_html}<tbody>{"".join(body_rows)}</tbody></table></div>"""<div id="{uid}" class="mat-wrap"><table class="mat-tbl">{thead_html}<tbody>{"".join(body_rows)}</tbody></table></div>{js_sync}
 
 
 def exportar_excel(df_comp: pd.DataFrame) -> bytes:
@@ -1124,7 +1086,116 @@ if archivo_prog and archivo_sap:
     if html_pantalla is None:
         st.success("No se encontraron diferencias entre las fórmulas del programa y SAP.")
     else:
-        st.markdown(html_pantalla, unsafe_allow_html=True)
+        full_html = f"""<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body {{ margin: 0; padding: 0; background: #FFFFFF; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }}
+  .mat-wrap {{
+    overflow: auto;
+    height: 640px;
+    width: 100%;
+    border: 1px solid #CBD5E1;
+    border-radius: 6px;
+    background: #FFFFFF;
+    position: relative;
+  }}
+  table.mat-tbl {{
+    border-collapse: separate;
+    border-spacing: 0;
+    width: max-content;
+    min-width: 100%;
+    font-size: 12.5px;
+  }}
+  table.mat-tbl th, table.mat-tbl td {{
+    border-top: 1px solid #CBD5E1;
+    border-bottom: 1px solid #CBD5E1;
+    border-left: 1px solid #CBD5E1;
+    border-right: 1px solid #CBD5E1;
+    padding: 6px 8px;
+    vertical-align: middle;
+    box-sizing: border-box;
+  }}
+  table.mat-tbl thead tr:nth-child(1) th {{ position: sticky; top: 0px; z-index: 6; height: 34px; background-clip: padding-box; }}
+  table.mat-tbl thead tr:nth-child(2) th {{ position: sticky; top: 34px; z-index: 6; height: 48px; background-clip: padding-box; }}
+  table.mat-tbl thead tr:nth-child(3) th {{ position: sticky; top: 82px; z-index: 6; height: 34px; background-clip: padding-box; }}
+  table.mat-tbl thead tr:nth-child(4) th {{ position: sticky; top: 116px; z-index: 6; height: 34px; background-clip: padding-box; border-top: 2.5px solid #000000 !important; border-bottom: 2.5px solid #000000 !important; }}
+
+  table.mat-tbl th.mat-left {{ background: #F8FAFC !important; color: #111827 !important; font-weight: 700; text-align: left; }}
+  table.mat-tbl td.mat-sku {{ position: sticky; left: 0px; z-index: 4; min-width: 96px; max-width: 96px; width: 96px; background: #FFFFFF !important; color: #111827; font-weight: 700; text-align: center; border-left: 2.5px solid #000000 !important; }}
+  table.mat-tbl td.mat-ing {{ position: sticky; left: 96px; z-index: 4; min-width: 240px; max-width: 340px; width: 260px; background: #FFFFFF !important; color: #111827; text-align: left; border-right: 2.5px solid #000000 !important; box-shadow: 6px 0 8px -4px rgba(0, 0, 0, 0.22); }}
+
+  table.mat-tbl thead tr:nth-child(1) th.mat-left,
+  table.mat-tbl thead tr:nth-child(2) th.mat-left,
+  table.mat-tbl thead tr:nth-child(3) th.mat-left {{
+    position: sticky;
+    left: 0px;
+    z-index: 10;
+    min-width: 356px;
+    max-width: 356px;
+    border-left: 2.5px solid #000000 !important;
+    border-right: 2.5px solid #000000 !important;
+    box-shadow: 6px 0 8px -4px rgba(0, 0, 0, 0.22);
+  }}
+  table.mat-tbl thead tr:nth-child(4) th.mat-left:nth-child(1) {{ position: sticky; left: 0px; z-index: 10; min-width: 96px; max-width: 96px; width: 96px; border-left: 2.5px solid #000000 !important; }}
+  table.mat-tbl thead tr:nth-child(4) th.mat-left:nth-child(2) {{ position: sticky; left: 96px; z-index: 10; min-width: 240px; max-width: 340px; width: 260px; border-right: 2.5px solid #000000 !important; box-shadow: 6px 0 8px -4px rgba(0, 0, 0, 0.22); }}
+
+  table.mat-tbl td.mat-val {{ text-align: right; font-variant-numeric: tabular-nums; min-width: 86px; }}
+  table.mat-tbl .blk-start {{ border-left: 2.5px solid #000000 !important; }}
+  table.mat-tbl .blk-end {{ border-right: 2.5px solid #000000 !important; }}
+</style>
+</head>
+<body>
+{html_pantalla.split("</style>", 1)[-1] if "</style>" in html_pantalla else html_pantalla}
+<script>
+(function() {
+  const wrap = document.querySelector('.mat-wrap');
+  if (!wrap) return;
+  const tbl = wrap.querySelector('table.mat-tbl');
+  if (!tbl) return;
+  function syncSticky() {
+    const trs = Array.from(tbl.querySelectorAll('thead tr'));
+    let cumTop = 0;
+    trs.forEach((tr) => {
+      const h = Math.round(tr.getBoundingClientRect().height) || 34;
+      tr.querySelectorAll('th').forEach((th) => {
+        th.style.top = cumTop + 'px';
+      });
+      cumTop += h;
+    });
+    const r4 = trs[3];
+    if (r4) {
+      const ths = r4.querySelectorAll('th.mat-left');
+      if (ths.length >= 2) {
+        const w0 = Math.round(ths[0].getBoundingClientRect().width) || 96;
+        const w1 = Math.round(ths[1].getBoundingClientRect().width) || 260;
+        ths[0].style.left = '0px';
+        ths[1].style.left = w0 + 'px';
+        trs.slice(0, 3).forEach((tr) => {
+          const thL = tr.querySelector('th.mat-left');
+          if (thL) {
+            thL.style.width = (w0 + w1) + 'px';
+            thL.style.minWidth = (w0 + w1) + 'px';
+            thL.style.maxWidth = (w0 + w1) + 'px';
+          }
+        });
+        tbl.querySelectorAll('tbody tr').forEach((tr) => {
+          const td0 = tr.querySelector('td.mat-sku');
+          const td1 = tr.querySelector('td.mat-ing');
+          if (td0) td0.style.left = '0px';
+          if (td1) td1.style.left = w0 + 'px';
+        });
+      }
+    }
+  }
+  syncSticky();
+  window.addEventListener('resize', syncSticky);
+})();
+</script>
+</body>
+</html>"""
+        components.html(full_html, height=660, scrolling=False)
 
     excel_bytes = exportar_excel(df_comp)
     st.download_button(
