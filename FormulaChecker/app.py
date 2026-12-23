@@ -681,12 +681,18 @@ def renderizar_tabla_pantalla_html(df_comp: pd.DataFrame) -> str | None:
         for r in df_dif.itertuples(index=False)
     }
 
-    r_fm = ['<th class="hdr-left hdr-fm" colspan="2">N° fórmula / Material</th>']
-    r_nom = ['<th class="hdr-left hdr-nom" colspan="2">Nombre de material</th>']
-    r_pl = ['<th class="hdr-left hdr-pl" colspan="2">Planta</th>']
+    r_fm = [
+        '<th class="hdr-left hdr-fm" colspan="2" style="text-align:left;padding-left:12px;background:#F8FAFC;color:#111827;">N° fórmula / Material</th>'
+    ]
+    r_nom = [
+        '<th class="hdr-left hdr-nom" colspan="2" style="text-align:left;padding-left:12px;background:#F8FAFC;color:#111827;">Nombre de material</th>'
+    ]
+    r_pl = [
+        '<th class="hdr-left hdr-pl" colspan="2" style="text-align:left;padding-left:12px;background:#F8FAFC;color:#111827;">Planta</th>'
+    ]
     r_ver = [
-        '<th class="hdr-sku">SKU</th>',
-        '<th class="hdr-ing">Ingrediente</th>',
+        '<th class="hdr-sku" style="text-align:center;background:#F8FAFC;color:#111827;">SKU</th>',
+        '<th class="hdr-ing" style="text-align:left;padding-left:12px;background:#F8FAFC;color:#111827;">Ingrediente</th>',
     ]
 
     for f in formulas_ord:
@@ -935,10 +941,10 @@ if archivo_prog and archivo_sap:
   :root {{
     --w-sku: 96px;
     --w-ing: 260px;
-    --h-fm: 34px;
-    --h-nom: 52px;
-    --h-pl: 34px;
-    --h-ver: 36px;
+    --h-fm: 36px;
+    --h-nom: 56px;
+    --h-pl: 36px;
+    --h-ver: 38px;
   }}
   html, body {{
     margin: 0;
@@ -976,6 +982,9 @@ if archivo_prog and archivo_sap:
   }}
 
   /* 4 filas de cabecera fijas verticalmente */
+  table.mat-tbl thead tr {{
+    position: static;
+  }}
   table.mat-tbl thead tr.tr-fm th {{
     position: sticky;
     top: 0px;
@@ -1023,9 +1032,9 @@ if archivo_prog and archivo_sap:
     box-shadow: 6px 0 8px -4px rgba(0, 0, 0, 0.22);
     z-index: 12;
   }}
-  table.mat-tbl thead tr.tr-fm th.hdr-left {{ top: 0px; height: var(--h-fm); }}
-  table.mat-tbl thead tr.tr-nom th.hdr-left {{ top: var(--h-fm); height: var(--h-nom); }}
-  table.mat-tbl thead tr.tr-pl th.hdr-left {{ top: calc(var(--h-fm) + var(--h-nom)); height: var(--h-pl); }}
+  table.mat-tbl thead tr.tr-fm th.hdr-left {{ top: 0px; height: var(--h-fm); border-bottom: 1px solid #CBD5E1 !important; }}
+  table.mat-tbl thead tr.tr-nom th.hdr-left {{ top: var(--h-fm); height: var(--h-nom); border-bottom: 1px solid #CBD5E1 !important; }}
+  table.mat-tbl thead tr.tr-pl th.hdr-left {{ top: calc(var(--h-fm) + var(--h-nom)); height: var(--h-pl); border-bottom: 2.5px solid #000000 !important; }}
 
   /* Fila 4 izquierda: SKU (col 1) e Ingrediente (col 2) fijas en top y left */
   table.mat-tbl thead th.hdr-sku {{
@@ -1115,21 +1124,38 @@ if archivo_prog and archivo_sap:
   const tbl = wrap.querySelector('table.mat-tbl');
   if (!tbl) return;
   function measureAndSync() {{
-    const rFm = tbl.querySelector('thead tr.tr-fm');
-    const rNom = tbl.querySelector('thead tr.tr-nom');
-    const rPl = tbl.querySelector('thead tr.tr-pl');
-    const rVer = tbl.querySelector('thead tr.tr-ver');
-    if (!rFm || !rNom || !rPl || !rVer) return;
-    const hFm = Math.max(34, Math.round(rFm.getBoundingClientRect().height));
-    const hNom = Math.max(48, Math.round(rNom.getBoundingClientRect().height));
-    const hPl = Math.max(34, Math.round(rPl.getBoundingClientRect().height));
-    const hVer = Math.max(36, Math.round(rVer.getBoundingClientRect().height));
-
-    const root = document.documentElement.style;
-    root.setProperty('--h-fm', hFm + 'px');
-    root.setProperty('--h-nom', hNom + 'px');
-    root.setProperty('--h-pl', hPl + 'px');
-    root.setProperty('--h-ver', hVer + 'px');
+    const rows = [
+      tbl.querySelector('thead tr.tr-fm'),
+      tbl.querySelector('thead tr.tr-nom'),
+      tbl.querySelector('thead tr.tr-pl'),
+      tbl.querySelector('thead tr.tr-ver'),
+    ];
+    if (rows.some(r => !r)) return;
+    const heights = rows.map((tr, i) => {{
+      const metaThs = Array.from(tr.querySelectorAll('th.mat-meta, th.mat-ver'));
+      const maxMeta = metaThs.reduce((m, th) => Math.max(m, Math.ceil(th.scrollHeight || th.getBoundingClientRect().height)), 0);
+      const mins = [36, 56, 36, 38];
+      return Math.max(mins[i], maxMeta);
+    }});
+    let acc = 0;
+    rows.forEach((tr, i) => {{
+      const h = heights[i];
+      tr.style.height = h + 'px';
+      tr.querySelectorAll('th').forEach(th => {{
+        th.style.top = acc + 'px';
+        th.style.height = h + 'px';
+      }});
+      acc += h;
+    }});
+    const skuTh = tbl.querySelector('thead th.hdr-sku');
+    const ingTh = tbl.querySelector('thead th.hdr-ing');
+    if (skuTh && ingTh) {{
+      const wSku = Math.round(skuTh.getBoundingClientRect().width) || 96;
+      ingTh.style.left = wSku + 'px';
+      tbl.querySelectorAll('tbody td.mat-ing').forEach(td => {{
+        td.style.left = wSku + 'px';
+      }});
+    }}
   }}
   window.addEventListener('load', measureAndSync);
   window.addEventListener('resize', measureAndSync);
