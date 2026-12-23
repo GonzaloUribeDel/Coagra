@@ -664,7 +664,8 @@ def exportar_excel(df_comp: pd.DataFrame) -> bytes:
     return buf.getvalue()
 
 
-st.title("FormulaChecker:"+"\n"+"Revisión de cambio de fórmulas")
+st.title("FormulaChecker"+"\n"+"Revisión de cambio de fórmulas, comparando las sugerencias de NutriMix con lo ingresado a SAP")
+
 
 col1, col2 = st.columns(2)
 with col1:
