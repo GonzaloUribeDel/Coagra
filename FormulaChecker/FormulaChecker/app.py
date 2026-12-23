@@ -669,12 +669,12 @@ st.title("Cruce de Fórmulas: Programa (ALISUR / SEGRA) vs SAP")
 col1, col2 = st.columns(2)
 with col1:
     archivo_prog = st.file_uploader(
-        "1. Programa (con hojas 'Fórmulas ALISUR' y 'Fórmulas SEGRA')",
+        "1. Programa (Con las fórmulas a cambiar)",
         type=["xlsx", "xls"],
     )
 with col2:
     archivo_sap = st.file_uploader(
-        "2. Reporte SAP (con 'Producto terminado', 'Materia prima', 'Porcentaje', 'Fecha')",
+        "2. Fórmulas de SAP (Transacción ZNA017)",
         type=["xlsx", "xls"],
     )
 
