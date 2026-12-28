@@ -380,7 +380,7 @@ def build_optimized_workbook(formulas_bytes: bytes, restrictions_bytes: bytes, m
     return out_buf.getvalue(), pd.DataFrame(summary_records), feasible_count, len(var_cols)
 
 
-st.title("Optimizador de Fórmulas(Registro SAP vs Sugerida)")
+st.title("Optimizador de Fórmulas"+"\n"+"(Registro SAP vs Sugerida)")
 st.write(
     "Sube los 3 archivos Excel para generar un archivo resultante."
 )
