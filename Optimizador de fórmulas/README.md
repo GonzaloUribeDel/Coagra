@@ -1,6 +1,6 @@
 # Optimizador de Fórmulas Nutricionales (Streamlit)
 
-Aplicación Streamlit limpia (sin análisis de precio sombra ni sensibilidad).
+Genera el Excel optimizado con **únicamente** la hoja `Última fórmula` (sin `_Maestra_Macro`, sin `Resumen_Optimizacion` y sin precio sombra/sensibilidad).
 
 ## Ejecución
 ```bash

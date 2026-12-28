@@ -2,9 +2,8 @@ import io
 from copy import copy
 import numpy as np
 import openpyxl
-from openpyxl.chart import BarChart, Reference
 from openpyxl.formatting.rule import CellIsRule
-from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.styles import PatternFill
 from openpyxl.utils import get_column_letter
 import pandas as pd
 from scipy.optimize import linprog
@@ -147,9 +146,7 @@ def build_optimized_workbook(formulas_bytes: bytes, restrictions_bytes: bytes, m
         if str(ws_f_val.cell(3, c).value).strip().lower() == "variable"
     ]
 
-    opt_vectors = {}
-    cost_before = {}
-    cost_after = {}
+    opt_vectors, cost_before, cost_after = {}, {}, {}
     feasible_count = 0
 
     for c in var_cols:
@@ -212,12 +209,6 @@ def build_optimized_workbook(formulas_bytes: bytes, restrictions_bytes: bytes, m
     ws_out = wb_out.active
     ws_out.title = "Última fórmula"
 
-    ws_mm_out = wb_out.create_sheet("_Maestra_Macro")
-    ws_mm_src = wb_src["_Maestra_Macro"]
-    for r in range(1, ws_mm_src.max_row + 1):
-        for c in range(1, ws_mm_src.max_column + 1):
-            ws_mm_out.cell(r, c).value = ws_mm_src.cell(r, c).value
-
     yellow_fill = PatternFill(start_color="FFF9C4", end_color="FFF9C4", fill_type="solid")
     green_fill = PatternFill(start_color="C6EFCE", end_color="C6EFCE", fill_type="solid")
     red_fill = PatternFill(start_color="FFC7CE", end_color="FFC7CE", fill_type="solid")
@@ -236,11 +227,12 @@ def build_optimized_workbook(formulas_bytes: bytes, restrictions_bytes: bytes, m
     out_col = 4
     var_set = set(var_cols)
 
+    summary_records = []
+
     for c in range(4, ws_src.max_column + 1):
         col_src_l = get_column_letter(c)
         is_var = c in var_set
 
-        # SAP column
         col_sap_l = get_column_letter(out_col)
         ws_out.column_dimensions[col_sap_l].width = ws_src.column_dimensions[col_src_l].width or 16
         for r in range(1, ws_src.max_row + 1):
@@ -355,6 +347,22 @@ def build_optimized_workbook(formulas_bytes: bytes, restrictions_bytes: bytes, m
                         dst.value = ws_f_val.cell(r, c).value
             out_col += 1
 
+            c0 = cost_before[c]
+            c1 = cost_after[c]
+            diff = c0 - c1
+            pct = (diff / c0 * 100.0) if c0 > 0 else 0.0
+            summary_records.append(
+                {
+                    "N_Formula": ws_f_val.cell(1, c).value,
+                    "Material": ws_f_val.cell(2, c).value,
+                    "Nombre_Material": ws_f_val.cell(4, c).value,
+                    "Costo_SAP": round(c0, 2),
+                    "Costo_Sugerida": round(c1, 2),
+                    "Ahorro_$/kg": round(diff, 2),
+                    "Ahorro_%": round(pct, 2),
+                }
+            )
+
     last_col_l = get_column_letter(out_col - 1)
     rng_suma = f"D{suma_row}:{last_col_l}{suma_row}"
     ws_out.conditional_formatting.add(rng_suma, CellIsRule(operator="equal", formula=["1"], fill=green_fill))
@@ -366,63 +374,6 @@ def build_optimized_workbook(formulas_bytes: bytes, restrictions_bytes: bytes, m
 
     ws_out.freeze_panes = "D7"
 
-    # Resumen_Optimizacion
-    ws_sum = wb_out.create_sheet("Resumen_Optimizacion")
-    hdr_fill = PatternFill(start_color="1F3A5F", end_color="1F3A5F", fill_type="solid")
-    hdr_font = Font(color="FFFFFF", bold=True)
-    summary_headers = [
-        "N_Formula",
-        "Material",
-        "Nombre_Material",
-        "Costo_SAP",
-        "Costo_Sugerida",
-        "Ahorro_$/kg",
-        "Ahorro_%",
-    ]
-    ws_sum.append(summary_headers)
-    for col_i in range(1, 8):
-        cell = ws_sum.cell(1, col_i)
-        cell.fill = hdr_fill
-        cell.font = hdr_font
-
-    summary_records = []
-    for idx, c in enumerate(var_cols, start=2):
-        fnum = ws_f_val.cell(1, c).value
-        mat = ws_f_val.cell(2, c).value
-        fname = ws_f_val.cell(4, c).value
-        c0 = cost_before[c]
-        c1 = cost_after[c]
-        diff = c0 - c1
-        pct = (diff / c0) if c0 > 0 else 0.0
-        ws_sum.append([fnum, mat, fname, round(c0, 2), round(c1, 2), round(diff, 2), round(pct, 4)])
-        ws_sum.cell(idx, 4).number_format = "#,##0.00"
-        ws_sum.cell(idx, 5).number_format = "#,##0.00"
-        ws_sum.cell(idx, 6).number_format = "#,##0.00"
-        ws_sum.cell(idx, 7).number_format = "0.0%"
-        summary_records.append(
-            {
-                "N_Formula": fnum,
-                "Material": mat,
-                "Nombre_Material": fname,
-                "Costo_SAP": round(c0, 2),
-                "Costo_Sugerida": round(c1, 2),
-                "Ahorro_$/kg": round(diff, 2),
-                "Ahorro_%": round(pct * 100.0, 2),
-            }
-        )
-
-    max_chart_row = min(16, len(summary_records) + 1)
-    if max_chart_row >= 2:
-        chart = BarChart()
-        chart.title = "Costo Fórmula: SAP vs Sugerida (Top 15)"
-        chart.y_axis.title = "$/kg"
-        chart.x_axis.title = "Fórmula"
-        data = Reference(ws_sum, min_col=4, max_col=5, min_row=1, max_row=max_chart_row)
-        cats = Reference(ws_sum, min_col=1, min_row=2, max_row=max_chart_row)
-        chart.add_data(data, titles_from_data=True)
-        chart.set_categories(cats)
-        ws_sum.add_chart(chart, "I2")
-
     out_buf = io.BytesIO()
     wb_out.save(out_buf)
     out_buf.seek(0)
@@ -431,8 +382,7 @@ def build_optimized_workbook(formulas_bytes: bytes, restrictions_bytes: bytes, m
 
 st.title("Optimizador de Fórmulas Nutricionales (SAP vs. Sugerida)")
 st.write(
-    "Sube los 3 archivos Excel para generar el libro optimizado con restricciones de tolerancia "
-    "y `Máximo grupos`, suma porcentual en fila 53, formato condicional y hoja `Resumen_Optimizacion`."
+    "Sube los 3 archivos Excel para generar el libro optimizado (solo hoja `Última fórmula`)."
 )
 
 col1, col2, col3 = st.columns(3)
