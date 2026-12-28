@@ -380,18 +380,18 @@ def build_optimized_workbook(formulas_bytes: bytes, restrictions_bytes: bytes, m
     return out_buf.getvalue(), pd.DataFrame(summary_records), feasible_count, len(var_cols)
 
 
-st.title("Optimizador de Fórmulas Nutricionales (SAP vs. Sugerida)")
+st.title("Optimizador de Fórmulas(Registro SAP vs Sugerida)")
 st.write(
-    "Sube los 3 archivos Excel para generar el libro optimizado (solo hoja `Última fórmula`)."
+    "Sube los 3 archivos Excel para generar un archivo resultante."
 )
 
 col1, col2, col3 = st.columns(3)
 with col1:
-    f_formulas = st.file_uploader("1. Fórmulas base (.xlsx)", type=["xlsx"])
+    f_formulas = st.file_uploader("1. Fórmulas(.xlsx)", type=["xlsx"])
 with col2:
-    f_restr = st.file_uploader("2. Restricciones (.xlsx)", type=["xlsx"])
+    f_restr = st.file_uploader("2. Restricciones(.xlsx)", type=["xlsx"])
 with col3:
-    f_maestra = st.file_uploader("3. Maestra macronutrientes (.xlsx)", type=["xlsx"])
+    f_maestra = st.file_uploader("3. Maestra macronutrientes(.xlsx)", type=["xlsx"])
 
 if f_formulas and f_restr and f_maestra:
     with st.spinner("Optimizando fórmulas..."):
