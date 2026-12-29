@@ -310,7 +310,7 @@ def build_optimized_workbook(formulas_bytes: bytes, restrictions_bytes: bytes, m
         cost_before[c] = float(costs @ x0_100) / 100.0
         cost_after[c] = float(costs @ x_opt) / 100.0
 
-    # Build output Excel with ONLY "Última fórmula" (splitting row 5 Planta into Planta SAP and Planta Sugerida)
+    # Build output Excel with ONLY "Última fórmula" keeping original row layout (no extra row)
     wb_src = openpyxl.load_workbook(io.BytesIO(formulas_bytes), data_only=False)
     ws_src = wb_src["Última fórmula"]
 
@@ -322,27 +322,18 @@ def build_optimized_workbook(formulas_bytes: bytes, restrictions_bytes: bytes, m
     green_fill = PatternFill(start_color="C6EFCE", end_color="C6EFCE", fill_type="solid")
     red_fill = PatternFill(start_color="FFC7CE", end_color="FFC7CE", fill_type="solid")
 
-    def map_dst_row(src_r: int) -> int:
-        return src_r + 1 if src_r >= 6 else src_r
-
     max_src_row = ws_src.max_row
     for c in range(1, 4):
         col_l = get_column_letter(c)
         ws_out.column_dimensions[col_l].width = ws_src.column_dimensions[col_l].width or 18
         for r in range(1, max_src_row + 1):
-            dr = map_dst_row(r)
             src = ws_src.cell(r, c)
-            dst = ws_out.cell(dr, c)
+            dst = ws_out.cell(r, c)
             dst.value = src.value
             copy_style(src, dst)
-        ws_out.cell(5, c).value = "Planta SAP" if c == 1 else None
-        ws_out.cell(6, c).value = "Planta Sugerida" if c == 1 else None
-        copy_style(ws_src.cell(5, c), ws_out.cell(5, c))
-        copy_style(ws_src.cell(5, c), ws_out.cell(6, c))
 
-    sku_rows_dst = [map_dst_row(r) for r in sku_rows]
-    r_start, r_end = min(sku_rows_dst), max(sku_rows_dst)
-    suma_row = map_dst_row(53)
+    r_start, r_end = min(sku_rows), max(sku_rows)
+    suma_row = 53
     out_col = 4
     var_set = set(var_cols)
 
@@ -353,16 +344,19 @@ def build_optimized_workbook(formulas_bytes: bytes, restrictions_bytes: bytes, m
         is_var = c in var_set
         orig_p = str(ws_f_val.cell(5, c).value or "").strip().upper()
         sug_p = plant_sug.get(c, orig_p)
+        sap_row6_val = ws_f_val.cell(6, c).value
 
+        # Original / SAP column
         col_sap_l = get_column_letter(out_col)
         ws_out.column_dimensions[col_sap_l].width = ws_src.column_dimensions[col_src_l].width or 16
         for r in range(1, max_src_row + 1):
-            dr = map_dst_row(r)
             src = ws_src.cell(r, c)
-            dst = ws_out.cell(dr, out_col)
+            dst = ws_out.cell(r, out_col)
             copy_style(src, dst)
-            if r <= 4:
+            if r <= 5:
                 dst.value = src.value
+            elif r == 6:
+                dst.value = sap_row6_val
             elif r in sku_rows:
                 v = ws_f_val.cell(r, c).value
                 dst.value = float(v) if isinstance(v, (int, float)) else v
@@ -377,16 +371,15 @@ def build_optimized_workbook(formulas_bytes: bytes, restrictions_bytes: bytes, m
                 other_val = ws_f_val.cell(55, c).value
                 dst.value = other_val if other_val is not None else 0
             elif r == 56:
-                dst.value = f"=0.1*{col_sap_l}{map_dst_row(58)}"
+                dst.value = f"=0.1*{col_sap_l}58"
                 dst.number_format = "#,##0.00"
             elif r == 57:
-                dst.value = f"={col_sap_l}{map_dst_row(54)}+{col_sap_l}{map_dst_row(55)}+{col_sap_l}{map_dst_row(56)}"
+                dst.value = f"={col_sap_l}54+{col_sap_l}55+{col_sap_l}56"
                 dst.number_format = "#,##0.00"
             elif r == 58:
                 dst.value = ws_f_val.cell(58, c).value
             elif r == 59:
-                r58, r57 = map_dst_row(58), map_dst_row(57)
-                dst.value = f"=IF({col_sap_l}{r58}=0,0,({col_sap_l}{r58}-{col_sap_l}{r57})/{col_sap_l}{r58})"
+                dst.value = f"=IF({col_sap_l}58=0,0,({col_sap_l}58-{col_sap_l}57)/{col_sap_l}58)"
                 dst.number_format = "0.0%"
             elif r >= 61:
                 lbl = str(ws_src.cell(r, 1).value or "").strip()
@@ -418,10 +411,6 @@ def build_optimized_workbook(formulas_bytes: bytes, restrictions_bytes: bytes, m
                 else:
                     dst.value = ws_f_val.cell(r, c).value
 
-        ws_out.cell(5, out_col).value = orig_p
-        ws_out.cell(6, out_col).value = orig_p
-        copy_style(ws_src.cell(5, c), ws_out.cell(5, out_col))
-        copy_style(ws_src.cell(5, c), ws_out.cell(6, out_col))
         out_col += 1
 
         if is_var:
@@ -429,14 +418,18 @@ def build_optimized_workbook(formulas_bytes: bytes, restrictions_bytes: bytes, m
             ws_out.column_dimensions[col_sug_l].width = ws_src.column_dimensions[col_src_l].width or 16
             x_opt = opt_vectors[c]
             for r in range(1, max_src_row + 1):
-                dr = map_dst_row(r)
                 src = ws_src.cell(r, c)
-                dst = ws_out.cell(dr, out_col)
+                dst = ws_out.cell(r, out_col)
                 copy_style(src, dst)
                 if r <= 4:
                     dst.value = src.value
                     dst.fill = yellow_fill
+                elif r == 5:
+                    # Planta row: put the new suggested plant above "Sugerida"
+                    dst.value = sug_p
+                    dst.fill = yellow_fill
                 elif r == 6:
+                    # Keep "Sugerida" row as-is
                     dst.value = "Sugerida"
                     dst.fill = yellow_fill
                 elif r in sku_rows:
@@ -453,16 +446,15 @@ def build_optimized_workbook(formulas_bytes: bytes, restrictions_bytes: bytes, m
                     other_val = ws_f_val.cell(55, c).value
                     dst.value = other_val if other_val is not None else 0
                 elif r == 56:
-                    dst.value = f"=0.1*{col_sug_l}{map_dst_row(58)}"
+                    dst.value = f"=0.1*{col_sug_l}58"
                     dst.number_format = "#,##0.00"
                 elif r == 57:
-                    dst.value = f"={col_sug_l}{map_dst_row(54)}+{col_sug_l}{map_dst_row(55)}+{col_sug_l}{map_dst_row(56)}"
+                    dst.value = f"={col_sug_l}54+{col_sug_l}55+{col_sug_l}56"
                     dst.number_format = "#,##0.00"
                 elif r == 58:
                     dst.value = ws_f_val.cell(58, c).value
                 elif r == 59:
-                    r58, r57 = map_dst_row(58), map_dst_row(57)
-                    dst.value = f"=IF({col_sug_l}{r58}=0,0,({col_sug_l}{r58}-{col_sug_l}{r57})/{col_sug_l}{r58})"
+                    dst.value = f"=IF({col_sug_l}58=0,0,({col_sug_l}58-{col_sug_l}57)/{col_sug_l}58)"
                     dst.number_format = "0.0%"
                 elif r >= 61:
                     lbl = str(ws_src.cell(r, 1).value or "").strip()
@@ -476,10 +468,6 @@ def build_optimized_workbook(formulas_bytes: bytes, restrictions_bytes: bytes, m
                     else:
                         dst.value = ws_f_val.cell(r, c).value
 
-            ws_out.cell(5, out_col).value = orig_p
-            ws_out.cell(6, out_col).value = sug_p
-            ws_out.cell(5, out_col).fill = yellow_fill
-            ws_out.cell(6, out_col).fill = yellow_fill
             out_col += 1
 
             c0 = cost_before[c]
@@ -505,12 +493,11 @@ def build_optimized_workbook(formulas_bytes: bytes, restrictions_bytes: bytes, m
     ws_out.conditional_formatting.add(rng_suma, CellIsRule(operator="equal", formula=["1"], fill=green_fill))
     ws_out.conditional_formatting.add(rng_suma, CellIsRule(operator="notEqual", formula=["1"], fill=red_fill))
 
-    r59_dst = map_dst_row(59)
-    rng_margen = f"D{r59_dst}:{last_col_l}{r59_dst}"
+    rng_margen = f"D59:{last_col_l}59"
     ws_out.conditional_formatting.add(rng_margen, CellIsRule(operator="greaterThan", formula=["0"], fill=green_fill))
     ws_out.conditional_formatting.add(rng_margen, CellIsRule(operator="lessThan", formula=["0"], fill=red_fill))
 
-    ws_out.freeze_panes = "D8"
+    ws_out.freeze_panes = "D7"
 
     out_buf = io.BytesIO()
     wb_out.save(out_buf)
@@ -552,7 +539,7 @@ if f_formulas and f_restr and f_maestra:
     )
 
     st.subheader("Resumen de Optimización (Planta SAP vs. Planta Sugerida)")
-    st.dataframe(df_res, use_container_width=True)
+    st.table(df_res)
 
     if not df_res.empty:
         st.subheader("Comparativa Costo SAP vs. Sugerida")
