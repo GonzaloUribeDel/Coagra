@@ -200,6 +200,18 @@ def _format_cell_display(val, num_fmt):
     return str(val)
 
 
+def _num(val, default=0.0):
+    if isinstance(val, (int, float)) and not isinstance(val, bool):
+        return float(val)
+    if isinstance(val, str):
+        s = val.strip().replace("%", "").replace(",", ".")
+        try:
+            return float(s)
+        except ValueError:
+            return default
+    return default
+
+
 def render_material_formula_html(xlsx_bytes: bytes, material_code: str):
     target = str(material_code or "").strip()
     if not target:
@@ -208,7 +220,6 @@ def render_material_formula_html(xlsx_bytes: bytes, material_code: str):
     wb_val = openpyxl.load_workbook(io.BytesIO(xlsx_bytes), data_only=True)
     ws = wb_val["Última fórmula"]
 
-    # Locate columns matching the material code in row 2
     matched_cols = []
     for c in range(4, ws.max_column + 1):
         v = ws.cell(2, c).value
@@ -218,29 +229,62 @@ def render_material_formula_html(xlsx_bytes: bytes, material_code: str):
     if not matched_cols:
         return None, f"No se encontró el material '{target}' en la hoja Última fórmula."
 
-    # Build a quick cost lookup from column C (PPP) rows 7..52
-    ppp_map = {}
-    for r in range(7, 53):
-        code = ws.cell(r, 1).value
-        ppp = ws.cell(r, 3).value
-        if code is not None:
-            ppp_map[r] = float(ppp) if isinstance(ppp, (int, float)) else 0.0
+    sku_rows = [r for r in range(7, 53) if ws.cell(r, 1).value is not None or ws.cell(r, 2).value is not None]
+    ppp_map = {r: _num(ws.cell(r, 3).value, 0.0) for r in sku_rows}
 
-    # Determine which rows to show: rows 1..59 + nutrient rows (60..max_row) that have labels
+    # Precompute all row calculations in Python per matched column
+    calc_by_col = {}
+    for c in matched_cols:
+        col_vals = {}
+        qty_map = {r: _num(ws.cell(r, c).value, 0.0) for r in sku_rows}
+        total_qty = sum(qty_map.values())
+        suma_pct = total_qty / 100.0
+
+        costo_mp = sum(qty_map[r] * ppp_map.get(r, 0.0) for r in sku_rows) / 100.0
+        otros_costos = _num(ws.cell(55, c).value, 0.0)
+        precio_venta = _num(ws.cell(58, c).value, 0.0)
+        gasto_comercial = 0.1 * precio_venta
+        costo_total = costo_mp + otros_costos + gasto_comercial
+        margen_pesos = precio_venta - costo_total
+        margen_pct = (margen_pesos / precio_venta) if precio_venta != 0 else 0.0
+
+        col_vals[53] = (f"{suma_pct * 100:.1f}%", suma_pct)
+        col_vals[54] = (f"{costo_mp:,.2f}", costo_mp)
+        col_vals[55] = (f"{otros_costos:,.2f}", otros_costos)
+        col_vals[56] = (f"{gasto_comercial:,.2f}", gasto_comercial)
+        col_vals[57] = (f"{costo_total:,.2f}", costo_total)
+        col_vals[58] = (f"{precio_venta:,.2f}", precio_venta)
+        col_vals[59] = (f"{margen_pct * 100:.1f}%", margen_pct)
+
+        # Nutrient rows >= 60 if present
+        for r in range(60, ws.max_row + 1):
+            lbl = ws.cell(r, 1).value
+            if lbl is None or str(lbl).strip() == "":
+                continue
+            raw_cell = ws.cell(r, c).value
+            if isinstance(raw_cell, (int, float)) and not isinstance(raw_cell, bool):
+                v = float(raw_cell)
+                col_vals[r] = (f"{v:.2f}", v)
+            else:
+                # Fallback weighted average if formula/blank
+                col_vals[r] = (str(raw_cell) if raw_cell is not None else "", None)
+
+        calc_by_col[c] = col_vals
+
     rows_to_show = list(range(1, min(ws.max_row + 1, 60)))
     for r in range(60, ws.max_row + 1):
         lbl = ws.cell(r, 1).value
         if lbl is not None and str(lbl).strip() != "":
             rows_to_show.append(r)
 
-    # Header columns: A (SKU), B (Ingrediente), C (PPP), plus matched formula columns
+    # Header columns
     hdr_cells = []
     for c in (1, 2, 3):
         cell = ws.cell(1, c)
         bg, fg = _xlsx_color_to_css(cell, default_bg="#e5e7eb", default_fg="#111827")
         title = html.escape(str(cell.value or ""))
         hdr_cells.append(
-            f"<th style='background:{bg};color:{fg};border:1px solid #cbd5e1;padding:6px 8px;text-align:left;font-weight:700;'>{title}</th>"
+            f"<th style='background:{bg};color:{fg};border:1px solid #cbd5e1;padding:6px 8px;text-align:center;font-weight:700;'>{title}</th>"
         )
     for c in matched_cols:
         cell = ws.cell(1, c)
@@ -252,7 +296,6 @@ def render_material_formula_html(xlsx_bytes: bytes, material_code: str):
 
     body_rows = []
     for r in rows_to_show:
-        # Skip completely empty ingredient rows in 7..52
         if 7 <= r <= 52 and ws.cell(r, 1).value is None and ws.cell(r, 2).value is None:
             continue
 
@@ -270,79 +313,67 @@ def render_material_formula_html(xlsx_bytes: bytes, material_code: str):
 
         for c in matched_cols:
             cell = ws.cell(r, c)
-            val = cell.value
-            # Compute formula previews for display if openpyxl loaded formula strings
-            if isinstance(val, str) and val.startswith("="):
-                col_let = openpyxl.utils.get_column_letter(c)
-                if r == 53:
-                    s = sum(
-                        float(ws.cell(rr, c).value or 0.0)
-                        for rr in range(7, 53)
-                        if isinstance(ws.cell(rr, c).value, (int, float))
-                    )
-                    val = s / 100.0
-                elif r == 54:
-                    s = sum(
-                        float(ws.cell(rr, c).value or 0.0) * ppp_map.get(rr, 0.0)
-                        for rr in range(7, 53)
-                        if isinstance(ws.cell(rr, c).value, (int, float))
-                    )
-                    val = s / 100.0
-                elif r == 56:
-                    v58 = ws.cell(58, c).value
-                    val = 0.1 * float(v58) if isinstance(v58, (int, float)) else 0.0
-                elif r == 57:
-                    s54 = sum(
-                        float(ws.cell(rr, c).value or 0.0) * ppp_map.get(rr, 0.0)
-                        for rr in range(7, 53)
-                        if isinstance(ws.cell(rr, c).value, (int, float))
-                    ) / 100.0
-                    v55 = ws.cell(55, c).value
-                    v55 = float(v55) if isinstance(v55, (int, float)) else 0.0
-                    v58 = ws.cell(58, c).value
-                    v56 = 0.1 * float(v58) if isinstance(v58, (int, float)) else 0.0
-                    val = s54 + v55 + v56
-                elif r == 59:
-                    v58 = ws.cell(58, c).value
-                    if isinstance(v58, (int, float)) and v58 != 0:
-                        s54 = sum(
-                            float(ws.cell(rr, c).value or 0.0) * ppp_map.get(rr, 0.0)
-                            for rr in range(7, 53)
-                            if isinstance(ws.cell(rr, c).value, (int, float))
-                        ) / 100.0
-                        v55 = ws.cell(55, c).value
-                        v55 = float(v55) if isinstance(v55, (int, float)) else 0.0
-                        v56 = 0.1 * float(v58)
-                        v57 = s54 + v55 + v56
-                        val = (float(v58) - v57) / float(v58)
-                    else:
-                        val = 0.0
-
-            default_bg = "#fff9c4" if str(ws.cell(6, c).value or "").strip().lower() == "sugerida" else "#ffffff"
+            is_sug = str(ws.cell(6, c).value or "").strip().lower() == "sugerida"
+            default_bg = "#fff9c4" if is_sug else "#ffffff"
             if r <= 5:
                 default_bg = "#e5e7eb" if default_bg == "#ffffff" else default_bg
             bg, fg = _xlsx_color_to_css(cell, default_bg=default_bg, default_fg="#111827")
-            if r == 53 and isinstance(val, (int, float)):
-                bg = "#c6efce" if abs(val - 1.0) < 1e-6 else "#ffc7ce"
-            elif r == 59 and isinstance(val, (int, float)):
-                bg = "#c6efce" if val > 0 else "#ffc7ce"
 
-            bold = "700" if (r <= 6 or r in (53, 54, 57, 59) or (cell.font and cell.font.bold)) else "400"
-            align = "left" if r <= 6 else "right"
-            txt = html.escape(_format_cell_display(val, cell.number_format))
+            if r in calc_by_col[c]:
+                txt_plain, num_val = calc_by_col[c][r]
+                if r == 53 and num_val is not None:
+                    bg = "#c6efce" if abs(num_val - 1.0) < 1e-6 else "#ffc7ce"
+                elif r == 59 and num_val is not None:
+                    bg = "#c6efce" if num_val > 0 else "#ffc7ce"
+                txt = html.escape(txt_plain)
+            elif r in sku_rows:
+                val = _num(ws.cell(r, c).value, 0.0)
+                txt = html.escape(f"{val:.1f}")
+            else:
+                txt = html.escape(_format_cell_display(cell.value, cell.number_format))
+
+            bold = "700" if (r <= 6 or r in (53, 54, 55, 56, 57, 58, 59) or (cell.font and cell.font.bold)) else "400"
+            align = "center" if r <= 6 else "right"
             tds.append(
                 f"<td style='background:{bg};color:{fg};border:1px solid #cbd5e1;padding:5px 8px;font-weight:{bold};text-align:{align};white-space:nowrap;'>{txt}</td>"
             )
         body_rows.append(f"<tr>{''.join(tds)}</tr>")
 
+    # Plain-text calculation summary block (computed in Python, no Excel formula reliance)
+    summary_lines = []
+    for c in matched_cols:
+        col_lbl = str(ws.cell(6, c).value or ws.cell(1, c).value or f"Col {c}").strip()
+        cb = calc_by_col[c]
+        suma_txt = cb[53][0] if 53 in cb else "-"
+        mp_txt = cb[54][0] if 54 in cb else "-"
+        otros_txt = cb[55][0] if 55 in cb else "-"
+        gasto_txt = cb[56][0] if 56 in cb else "-"
+        tot_txt = cb[57][0] if 57 in cb else "-"
+        venta_txt = cb[58][0] if 58 in cb else "-"
+        margen_txt = cb[59][0] if 59 in cb else "-"
+        margen_pesos = (cb[58][1] - cb[57][1]) if (58 in cb and 57 in cb and cb[58][1] is not None and cb[57][1] is not None) else 0.0
+        summary_lines.append(
+            f"{col_lbl}: Suma={suma_txt} | Costo MP={mp_txt} | Otros={otros_txt} | "
+            f"Gasto Com. (10%)={gasto_txt} | Costo Total={tot_txt} | Venta={venta_txt} | "
+            f"Margen={margen_pesos:,.2f} ({margen_txt})"
+        )
+
+    plain_block = (
+        "<pre style='background:#f8fafc;border:1px solid #cbd5e1;border-radius:4px;"
+        "padding:10px 12px;margin-bottom:10px;font-size:0.84rem;color:#111827;overflow-x:auto;'>"
+        + html.escape("\n".join(summary_lines))
+        + "</pre>"
+    )
+
     table_html = (
-        "<div style='overflow-x:auto;max-height:620px;overflow-y:auto;border:1px solid #cbd5e1;border-radius:4px;'>"
+        plain_block
+        + "<div style='overflow-x:auto;max-height:620px;overflow-y:auto;border:1px solid #cbd5e1;border-radius:4px;'>"
         "<table style='width:100%;border-collapse:collapse;font-size:0.84rem;font-family:Calibri,Arial,sans-serif;'>"
         f"<thead><tr>{''.join(hdr_cells)}</tr></thead>"
         f"<tbody>{''.join(body_rows)}</tbody>"
         "</table></div>"
     )
-    return table_html, f"Se encontraron {len(matched_cols)} columna(s) para el material {target}."
+    return table_html, f"Se encontraron {len(matched_cols)} columna(s) para el material {target} (cálculos ejecutados en Python)."
 
 
 def build_optimized_workbook(formulas_bytes: bytes, restrictions_bytes: bytes, maestra_bytes: bytes):
