@@ -1,9 +1,5 @@
 # Optimizador de Fórmulas Nutricionales (Streamlit)
 
-Genera el Excel optimizado con **únicamente** la hoja `Última fórmula` (sin `_Maestra_Macro`, sin `Resumen_Optimizacion` y sin precio sombra/sensibilidad).
-
-## Ejecución
-```bash
-pip install -r requirements.txt
-streamlit run app.py
-```
+- Lectura dinámica sin límite fijo de filas en `Tolerancia nutrientes`, `Máximo grupos` y `Prioridades Plantas` (ignora filas vacías o encabezados repetidos).
+- Exclusión mutua por planta en ingredientes críticos (`MAIZ PRODUCCION ALISUR/SEGRA` y `TRIGO-TRITICALE PRODUCCION ALISUR/SEGRA`).
+- Divide la fila de planta en `Planta SAP` y `Planta Sugerida` (solo hoja `Última fórmula` en la exportación).
