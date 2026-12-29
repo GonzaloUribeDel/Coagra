@@ -1,3 +1,4 @@
+import html
 import io
 from copy import copy
 import numpy as np
@@ -707,10 +708,8 @@ def build_optimized_workbook(formulas_bytes: bytes, restrictions_bytes: bytes, m
     return out_buf.getvalue(), pd.DataFrame(summary_records), feasible_count, len(var_cols)
 
 
-st.title("Optimizador de Fórmulas Nutricionales (SAP vs. Sugerida)")
-st.write(
-    "Sube los 3 archivos Excel para generar el libro optimizado (solo hoja `Última fórmula`, con lectura dinámica de `Tolerancia nutrientes`, `Máximo grupos` y `Prioridades Plantas` sin límite fijo de filas)."
-)
+st.title("Optimizador de Fórmulas")
+st.write("Sube los 3 archivos Excel para generar el libro optimizado.")
 
 col1, col2, col3 = st.columns(3)
 with col1:
@@ -775,10 +774,14 @@ if f_formulas and f_restr and f_maestra:
         records = df_res.to_dict(orient="records") if not df_res.empty else []
         if records:
             raw_cols = list(records[0].keys())
-            clean_cols = [c.replace("_", " ") for c in raw_cols]
-            bold_cols = {"Planta_SAP", "Planta_Sugerida", "Ahorro_$/kg", "Ahorro_%"}
+            clean_cols = [
+                ("Fórmula" if idx == 0 else c.replace("_", " "))
+                for idx, c in enumerate(raw_cols)
+            ]
+            bold_cols = {"Material", "Planta_SAP", "Planta_Sugerida", "Ahorro_$/kg", "Ahorro_%"}
+            center_cols = set(raw_cols[-6:]) if len(raw_cols) >= 6 else {"Planta_SAP", "Planta_Sugerida", "Costo_SAP", "Costo_Sugerida", "Ahorro_$/kg", "Ahorro_%"}
             th_html = "".join(
-                f"<th style='text-align:left;padding:7px 10px;border-bottom:1px solid #bdbdbd;background:#e5e7eb;color:#111827;font-weight:700;'>{lbl}</th>"
+                f"<th style='text-align:center;padding:7px 10px;border-bottom:1px solid #bdbdbd;background:#e5e7eb;color:#111827;font-weight:700;'>{html.escape(str(lbl))}</th>"
                 for lbl in clean_cols
             )
             rows_html = []
@@ -789,13 +792,14 @@ if f_formulas and f_restr and f_maestra:
                 tds = []
                 for c in raw_cols:
                     val = row.get(c, "")
-                    styles = ["padding:6px 10px", "border-bottom:1px solid #e5e7eb"]
+                    align = "center" if c in center_cols else "left"
+                    styles = [f"text-align:{align}", "padding:6px 10px", "border-bottom:1px solid #e5e7eb"]
                     if c in bold_cols:
                         styles.append("font-weight:700")
                     if c == "Planta_Sugerida" and plant_changed:
                         styles.append("background:#fff9c4")
                         styles.append("color:#111827")
-                    tds.append(f"<td style='{';'.join(styles)};'>{val}</td>")
+                    tds.append(f"<td style='{';'.join(styles)};'>{html.escape(str(val))}</td>")
                 rows_html.append(f"<tr>{''.join(tds)}</tr>")
             table_html = (
                 "<div style='overflow-x:auto;max-height:420px;overflow-y:auto;'>"
