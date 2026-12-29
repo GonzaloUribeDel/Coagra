@@ -323,6 +323,7 @@ def build_optimized_workbook(formulas_bytes: bytes, restrictions_bytes: bytes, m
     red_fill = PatternFill(start_color="FFC7CE", end_color="FFC7CE", fill_type="solid")
 
     max_src_row = ws_src.max_row
+    grey_header_fill = PatternFill(start_color="D9D9D9", end_color="D9D9D9", fill_type="solid")
     for c in range(1, 4):
         col_l = get_column_letter(c)
         ws_out.column_dimensions[col_l].width = ws_src.column_dimensions[col_l].width or 18
@@ -331,6 +332,12 @@ def build_optimized_workbook(formulas_bytes: bytes, restrictions_bytes: bytes, m
             dst = ws_out.cell(r, c)
             dst.value = src.value
             copy_style(src, dst)
+            if c == 2 and 1 <= r <= 5:
+                src_fill = src.fill
+                if src_fill and src_fill.fill_type:
+                    dst.fill = copy(src_fill)
+                else:
+                    dst.fill = grey_header_fill
 
     r_start, r_end = min(sku_rows), max(sku_rows)
     suma_row = 53
@@ -539,7 +546,24 @@ if f_formulas and f_restr and f_maestra:
     )
 
     st.subheader("Resumen de Optimización (Planta SAP vs. Planta Sugerida)")
-    st.table(df_res)
+    records = df_res.to_dict(orient="records") if not df_res.empty else []
+    if records:
+        cols = list(records[0].keys())
+        th_html = "".join(f"<th style='text-align:left;padding:6px 10px;border-bottom:1px solid #ccc;'>{c}</th>" for c in cols)
+        rows_html = []
+        for row in records:
+            tds = "".join(f"<td style='padding:5px 10px;border-bottom:1px solid #eee;'>{row.get(c, '')}</td>" for c in cols)
+            rows_html.append(f"<tr>{tds}</tr>")
+        table_html = (
+            "<div style='overflow-x:auto;max-height:420px;overflow-y:auto;'>"
+            "<table style='width:100%;border-collapse:collapse;font-size:0.9rem;'>"
+            f"<thead><tr>{th_html}</tr></thead>"
+            f"<tbody>{''.join(rows_html)}</tbody>"
+            "</table></div>"
+        )
+        st.markdown(table_html, unsafe_allow_html=True)
+    else:
+        st.info("No hay fórmulas variables para mostrar.")
 
     if not df_res.empty:
         st.subheader("Comparativa Costo SAP vs. Sugerida")
