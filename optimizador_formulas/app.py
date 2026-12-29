@@ -151,6 +151,199 @@ def parse_plant_priorities(wb_r) -> dict[str, list[str]]:
     return priorities
 
 
+
+def _xlsx_color_to_css(cell, default_bg="#ffffff", default_fg="#111827"):
+    fill = cell.fill
+    bg = default_bg
+    if fill and fill.fill_type == "solid" and fill.fgColor:
+        fg = fill.fgColor
+        if fg.type == "rgb" and fg.rgb:
+            rgb = str(fg.rgb)
+            if len(rgb) == 8:
+                rgb = rgb[2:]
+            if rgb and rgb.upper() != "000000":
+                bg = f"#{rgb}"
+        elif fg.type == "theme":
+            theme_map = {
+                0: "#ffffff",
+                1: "#111827",
+                2: "#e5e7eb",
+                3: "#1f2937",
+            }
+            bg = theme_map.get(fg.theme, default_bg)
+    fg_color = default_fg
+    font = cell.font
+    if font and font.color and font.color.type == "rgb" and font.color.rgb:
+        rgb = str(font.color.rgb)
+        if len(rgb) == 8:
+            rgb = rgb[2:]
+        if rgb:
+            fg_color = f"#{rgb}"
+    return bg, fg_color
+
+
+def _format_cell_display(val, num_fmt):
+    if val is None or val == "":
+        return ""
+    if isinstance(val, (int, float)):
+        fmt = (num_fmt or "").strip()
+        if fmt == "0.0%":
+            return f"{val * 100:.1f}%"
+        if fmt == "0.0":
+            return f"{val:.1f}"
+        if fmt == "0.00":
+            return f"{val:.2f}"
+        if "#,##0.00" in fmt:
+            return f"{val:,.2f}"
+        return f"{val:g}"
+    return str(val)
+
+
+def render_material_formula_html(xlsx_bytes: bytes, material_code: str):
+    target = str(material_code or "").strip()
+    if not target:
+        return None, "Ingresa un código de material."
+
+    wb_val = openpyxl.load_workbook(io.BytesIO(xlsx_bytes), data_only=True)
+    ws = wb_val["Última fórmula"]
+
+    # Locate columns matching the material code in row 2
+    matched_cols = []
+    for c in range(4, ws.max_column + 1):
+        v = ws.cell(2, c).value
+        if v is not None and str(v).strip() == target:
+            matched_cols.append(c)
+
+    if not matched_cols:
+        return None, f"No se encontró el material '{target}' en la hoja Última fórmula."
+
+    # Build a quick cost lookup from column C (PPP) rows 7..52
+    ppp_map = {}
+    for r in range(7, 53):
+        code = ws.cell(r, 1).value
+        ppp = ws.cell(r, 3).value
+        if code is not None:
+            ppp_map[r] = float(ppp) if isinstance(ppp, (int, float)) else 0.0
+
+    # Determine which rows to show: rows 1..59 + nutrient rows (60..max_row) that have labels
+    rows_to_show = list(range(1, min(ws.max_row + 1, 60)))
+    for r in range(60, ws.max_row + 1):
+        lbl = ws.cell(r, 1).value
+        if lbl is not None and str(lbl).strip() != "":
+            rows_to_show.append(r)
+
+    # Header columns: A (SKU), B (Ingrediente), C (PPP), plus matched formula columns
+    hdr_cells = []
+    for c in (1, 2, 3):
+        cell = ws.cell(1, c)
+        bg, fg = _xlsx_color_to_css(cell, default_bg="#e5e7eb", default_fg="#111827")
+        title = html.escape(str(cell.value or ""))
+        hdr_cells.append(
+            f"<th style='background:{bg};color:{fg};border:1px solid #cbd5e1;padding:6px 8px;text-align:left;font-weight:700;'>{title}</th>"
+        )
+    for c in matched_cols:
+        cell = ws.cell(1, c)
+        bg, fg = _xlsx_color_to_css(cell, default_bg="#e5e7eb", default_fg="#111827")
+        lbl = html.escape(str(ws.cell(6, c).value or ws.cell(1, c).value or ""))
+        hdr_cells.append(
+            f"<th style='background:{bg};color:{fg};border:1px solid #cbd5e1;padding:6px 8px;text-align:center;font-weight:700;'>{lbl}</th>"
+        )
+
+    body_rows = []
+    for r in rows_to_show:
+        # Skip completely empty ingredient rows in 7..52
+        if 7 <= r <= 52 and ws.cell(r, 1).value is None and ws.cell(r, 2).value is None:
+            continue
+
+        tds = []
+        for c in (1, 2, 3):
+            cell = ws.cell(r, c)
+            default_bg = "#e5e7eb" if r <= 5 else "#ffffff"
+            bg, fg = _xlsx_color_to_css(cell, default_bg=default_bg, default_fg="#111827")
+            bold = "700" if (r <= 6 or c == 1 or r in (53, 54, 57, 59)) else ("600" if cell.font and cell.font.bold else "400")
+            align = "right" if c == 3 and r >= 7 else "left"
+            txt = html.escape(_format_cell_display(cell.value, cell.number_format))
+            tds.append(
+                f"<td style='background:{bg};color:{fg};border:1px solid #cbd5e1;padding:5px 8px;font-weight:{bold};text-align:{align};white-space:nowrap;'>{txt}</td>"
+            )
+
+        for c in matched_cols:
+            cell = ws.cell(r, c)
+            val = cell.value
+            # Compute formula previews for display if openpyxl loaded formula strings
+            if isinstance(val, str) and val.startswith("="):
+                col_let = openpyxl.utils.get_column_letter(c)
+                if r == 53:
+                    s = sum(
+                        float(ws.cell(rr, c).value or 0.0)
+                        for rr in range(7, 53)
+                        if isinstance(ws.cell(rr, c).value, (int, float))
+                    )
+                    val = s / 100.0
+                elif r == 54:
+                    s = sum(
+                        float(ws.cell(rr, c).value or 0.0) * ppp_map.get(rr, 0.0)
+                        for rr in range(7, 53)
+                        if isinstance(ws.cell(rr, c).value, (int, float))
+                    )
+                    val = s / 100.0
+                elif r == 56:
+                    v58 = ws.cell(58, c).value
+                    val = 0.1 * float(v58) if isinstance(v58, (int, float)) else 0.0
+                elif r == 57:
+                    s54 = sum(
+                        float(ws.cell(rr, c).value or 0.0) * ppp_map.get(rr, 0.0)
+                        for rr in range(7, 53)
+                        if isinstance(ws.cell(rr, c).value, (int, float))
+                    ) / 100.0
+                    v55 = ws.cell(55, c).value
+                    v55 = float(v55) if isinstance(v55, (int, float)) else 0.0
+                    v58 = ws.cell(58, c).value
+                    v56 = 0.1 * float(v58) if isinstance(v58, (int, float)) else 0.0
+                    val = s54 + v55 + v56
+                elif r == 59:
+                    v58 = ws.cell(58, c).value
+                    if isinstance(v58, (int, float)) and v58 != 0:
+                        s54 = sum(
+                            float(ws.cell(rr, c).value or 0.0) * ppp_map.get(rr, 0.0)
+                            for rr in range(7, 53)
+                            if isinstance(ws.cell(rr, c).value, (int, float))
+                        ) / 100.0
+                        v55 = ws.cell(55, c).value
+                        v55 = float(v55) if isinstance(v55, (int, float)) else 0.0
+                        v56 = 0.1 * float(v58)
+                        v57 = s54 + v55 + v56
+                        val = (float(v58) - v57) / float(v58)
+                    else:
+                        val = 0.0
+
+            default_bg = "#fff9c4" if str(ws.cell(6, c).value or "").strip().lower() == "sugerida" else "#ffffff"
+            if r <= 5:
+                default_bg = "#e5e7eb" if default_bg == "#ffffff" else default_bg
+            bg, fg = _xlsx_color_to_css(cell, default_bg=default_bg, default_fg="#111827")
+            if r == 53 and isinstance(val, (int, float)):
+                bg = "#c6efce" if abs(val - 1.0) < 1e-6 else "#ffc7ce"
+            elif r == 59 and isinstance(val, (int, float)):
+                bg = "#c6efce" if val > 0 else "#ffc7ce"
+
+            bold = "700" if (r <= 6 or r in (53, 54, 57, 59) or (cell.font and cell.font.bold)) else "400"
+            align = "left" if r <= 6 else "right"
+            txt = html.escape(_format_cell_display(val, cell.number_format))
+            tds.append(
+                f"<td style='background:{bg};color:{fg};border:1px solid #cbd5e1;padding:5px 8px;font-weight:{bold};text-align:{align};white-space:nowrap;'>{txt}</td>"
+            )
+        body_rows.append(f"<tr>{''.join(tds)}</tr>")
+
+    table_html = (
+        "<div style='overflow-x:auto;max-height:620px;overflow-y:auto;border:1px solid #cbd5e1;border-radius:4px;'>"
+        "<table style='width:100%;border-collapse:collapse;font-size:0.84rem;font-family:Calibri,Arial,sans-serif;'>"
+        f"<thead><tr>{''.join(hdr_cells)}</tr></thead>"
+        f"<tbody>{''.join(body_rows)}</tbody>"
+        "</table></div>"
+    )
+    return table_html, f"Se encontraron {len(matched_cols)} columna(s) para el material {target}."
+
+
 def build_optimized_workbook(formulas_bytes: bytes, restrictions_bytes: bytes, maestra_bytes: bytes):
     wb_f_val = openpyxl.load_workbook(io.BytesIO(formulas_bytes), data_only=True)
     ws_f_val = wb_f_val["Última fórmula"]
@@ -323,7 +516,6 @@ def build_optimized_workbook(formulas_bytes: bytes, restrictions_bytes: bytes, m
     red_fill = PatternFill(start_color="FFC7CE", end_color="FFC7CE", fill_type="solid")
 
     max_src_row = ws_src.max_row
-    grey_header_fill = PatternFill(start_color="D9D9D9", end_color="D9D9D9", fill_type="solid")
     for c in range(1, 4):
         col_l = get_column_letter(c)
         ws_out.column_dimensions[col_l].width = ws_src.column_dimensions[col_l].width or 18
@@ -333,11 +525,14 @@ def build_optimized_workbook(formulas_bytes: bytes, restrictions_bytes: bytes, m
             dst.value = src.value
             copy_style(src, dst)
             if c == 2 and 1 <= r <= 5:
-                src_fill = src.fill
-                if src_fill and src_fill.fill_type:
-                    dst.fill = copy(src_fill)
-                else:
-                    dst.fill = grey_header_fill
+                ref_fill = None
+                for ref_c in (2, 1, 3):
+                    fl = ws_src.cell(r, ref_c).fill
+                    if fl and fl.fill_type:
+                        ref_fill = copy(fl)
+                        break
+                if ref_fill is not None:
+                    dst.fill = ref_fill
 
     r_start, r_end = min(sku_rows), max(sku_rows)
     suma_row = 53
@@ -545,28 +740,72 @@ if f_formulas and f_restr and f_maestra:
         mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     )
 
-    st.subheader("Resumen de Optimización (Planta SAP vs. Planta Sugerida)")
-    records = df_res.to_dict(orient="records") if not df_res.empty else []
-    if records:
-        cols = list(records[0].keys())
-        th_html = "".join(f"<th style='text-align:left;padding:6px 10px;border-bottom:1px solid #ccc;'>{c}</th>" for c in cols)
-        rows_html = []
-        for row in records:
-            tds = "".join(f"<td style='padding:5px 10px;border-bottom:1px solid #eee;'>{row.get(c, '')}</td>" for c in cols)
-            rows_html.append(f"<tr>{tds}</tr>")
-        table_html = (
-            "<div style='overflow-x:auto;max-height:420px;overflow-y:auto;'>"
-            "<table style='width:100%;border-collapse:collapse;font-size:0.9rem;'>"
-            f"<thead><tr>{th_html}</tr></thead>"
-            f"<tbody>{''.join(rows_html)}</tbody>"
-            "</table></div>"
+    st.divider()
+    st.subheader("Revisar fórmula")
+    col_in, col_btn, col_clr = st.columns([3, 1, 1])
+    with col_in:
+        mat_query = st.text_input(
+            "Revisar fórmula",
+            placeholder="Ej: 5101283",
+            label_visibility="collapsed",
         )
-        st.markdown(table_html, unsafe_allow_html=True)
-    else:
-        st.info("No hay fórmulas variables para mostrar.")
+    with col_btn:
+        revisar_clicked = st.button("Revisar", use_container_width=True)
+    with col_clr:
+        limpiar_clicked = st.button("Ver todo", use_container_width=True)
 
-    if not df_res.empty:
-        st.subheader("Comparativa Costo SAP vs. Sugerida")
-        st.bar_chart(df_res.set_index("N_Formula")[["Costo_SAP", "Costo_Sugerida"]])
+    if "revisar_material" not in st.session_state:
+        st.session_state["revisar_material"] = ""
+    if revisar_clicked:
+        st.session_state["revisar_material"] = mat_query.strip()
+    if limpiar_clicked:
+        st.session_state["revisar_material"] = ""
+
+    active_material = st.session_state["revisar_material"]
+    if active_material:
+        html_formula, msg = render_material_formula_html(xlsx_bytes, active_material)
+        if html_formula:
+            st.caption(msg)
+            st.markdown(html_formula, unsafe_allow_html=True)
+        else:
+            st.warning(msg)
+    else:
+        st.divider()
+        st.subheader("Resumen de Optimización (Planta SAP vs. Planta Sugerida)")
+        records = df_res.to_dict(orient="records") if not df_res.empty else []
+        if records:
+            raw_cols = list(records[0].keys())
+            clean_cols = [c.replace("_", " ") for c in raw_cols]
+            bold_cols = {"Planta_SAP", "Planta_Sugerida", "Ahorro_$/kg", "Ahorro_%"}
+            th_html = "".join(
+                f"<th style='text-align:left;padding:7px 10px;border-bottom:1px solid #bdbdbd;background:#e5e7eb;color:#111827;font-weight:700;'>{lbl}</th>"
+                for lbl in clean_cols
+            )
+            rows_html = []
+            for row in records:
+                p_sap = str(row.get("Planta_SAP", "") or "").strip().upper()
+                p_sug = str(row.get("Planta_Sugerida", "") or "").strip().upper()
+                plant_changed = p_sug != p_sap
+                tds = []
+                for c in raw_cols:
+                    val = row.get(c, "")
+                    styles = ["padding:6px 10px", "border-bottom:1px solid #e5e7eb"]
+                    if c in bold_cols:
+                        styles.append("font-weight:700")
+                    if c == "Planta_Sugerida" and plant_changed:
+                        styles.append("background:#fff9c4")
+                        styles.append("color:#111827")
+                    tds.append(f"<td style='{';'.join(styles)};'>{val}</td>")
+                rows_html.append(f"<tr>{''.join(tds)}</tr>")
+            table_html = (
+                "<div style='overflow-x:auto;max-height:420px;overflow-y:auto;'>"
+                "<table style='width:100%;border-collapse:collapse;font-size:0.9rem;'>"
+                f"<thead><tr>{th_html}</tr></thead>"
+                f"<tbody>{''.join(rows_html)}</tbody>"
+                "</table></div>"
+            )
+            st.markdown(table_html, unsafe_allow_html=True)
+        else:
+            st.info("No hay fórmulas variables para mostrar.")
 else:
     st.info("Carga los 3 archivos Excel para ejecutar la optimización y previsualizar el resultado.")
