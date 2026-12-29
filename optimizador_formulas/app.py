@@ -346,7 +346,7 @@ def render_material_formula_html(xlsx_bytes: bytes, material_code: str):
         f"<tbody>{''.join(body_rows)}</tbody>"
         "</table></div>"
     )
-    return table_html, f"Se encontraron {len(matched_cols)/2} columna(s) para el material {target}."
+    return table_html, f"Se encontraron {int(len(matched_cols)/2)} columna(s) para el material {target}."
 
 
 def build_optimized_workbook(formulas_bytes: bytes, restrictions_bytes: bytes, maestra_bytes: bytes):
