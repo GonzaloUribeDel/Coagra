@@ -339,35 +339,8 @@ def render_material_formula_html(xlsx_bytes: bytes, material_code: str):
             )
         body_rows.append(f"<tr>{''.join(tds)}</tr>")
 
-    # Plain-text calculation summary block (computed in Python, no Excel formula reliance)
-    summary_lines = []
-    for c in matched_cols:
-        col_lbl = str(ws.cell(6, c).value or ws.cell(1, c).value or f"Col {c}").strip()
-        cb = calc_by_col[c]
-        suma_txt = cb[53][0] if 53 in cb else "-"
-        mp_txt = cb[54][0] if 54 in cb else "-"
-        otros_txt = cb[55][0] if 55 in cb else "-"
-        gasto_txt = cb[56][0] if 56 in cb else "-"
-        tot_txt = cb[57][0] if 57 in cb else "-"
-        venta_txt = cb[58][0] if 58 in cb else "-"
-        margen_txt = cb[59][0] if 59 in cb else "-"
-        margen_pesos = (cb[58][1] - cb[57][1]) if (58 in cb and 57 in cb and cb[58][1] is not None and cb[57][1] is not None) else 0.0
-        summary_lines.append(
-            f"{col_lbl}: Suma={suma_txt} | Costo MP={mp_txt} | Otros={otros_txt} | "
-            f"Gasto Com. (10%)={gasto_txt} | Costo Total={tot_txt} | Venta={venta_txt} | "
-            f"Margen={margen_pesos:,.2f} ({margen_txt})"
-        )
-
-    plain_block = (
-        "<pre style='background:#f8fafc;border:1px solid #cbd5e1;border-radius:4px;"
-        "padding:10px 12px;margin-bottom:10px;font-size:0.84rem;color:#111827;overflow-x:auto;'>"
-        + html.escape("\n".join(summary_lines))
-        + "</pre>"
-    )
-
     table_html = (
-        plain_block
-        + "<div style='overflow-x:auto;max-height:620px;overflow-y:auto;border:1px solid #cbd5e1;border-radius:4px;'>"
+        "<div style='overflow-x:auto;max-height:620px;overflow-y:auto;border:1px solid #cbd5e1;border-radius:4px;'>"
         "<table style='width:100%;border-collapse:collapse;font-size:0.84rem;font-family:Calibri,Arial,sans-serif;'>"
         f"<thead><tr>{''.join(hdr_cells)}</tr></thead>"
         f"<tbody>{''.join(body_rows)}</tbody>"
